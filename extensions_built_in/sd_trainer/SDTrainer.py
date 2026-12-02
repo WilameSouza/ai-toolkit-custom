@@ -1,6 +1,8 @@
+import json
 import os
 import random
 from collections import OrderedDict
+from datetime import datetime, timezone
 from typing import Union, Literal, List, Optional
 
 import numpy as np
@@ -1087,6 +1089,12 @@ class SDTrainer(BaseSDTrainProcess):
                 # add min_snr_gamma
                 loss = apply_snr_weight(loss, timesteps, self.sd.noise_scheduler, self.train_config.min_snr_gamma)
 
+        if self.train_config.high_loss_threshold is not None:
+            if loss.ndim >= 1:
+                self._last_per_sample_losses = loss.detach().float().reshape(-1).cpu().tolist()
+            else:
+                self._last_per_sample_losses = [float(loss.detach().item())]
+
         loss = loss.mean()
         
         # check for audio loss
@@ -1456,6 +1464,142 @@ class SDTrainer(BaseSDTrainProcess):
         )
     
 
+    def _analyze_high_loss_batch(
+        self,
+        batch: Optional['DataLoaderBatchDTO'],
+        batch_loss: torch.Tensor,
+        timesteps: Optional[torch.Tensor] = None,
+        conditioned_prompts: Optional[List[str]] = None,
+        per_sample_losses: Optional[List[float]] = None,
+        is_nonfinite: bool = False,
+    ):
+        threshold = getattr(self.train_config, 'high_loss_threshold', None)
+        if threshold is None:
+            return
+        if batch is None or not getattr(batch, 'file_items', None):
+            return
+        if any(getattr(item, 'is_reg', False) for item in batch.file_items):
+            return
+
+        batch_loss_val = float(batch_loss.detach().item())
+        batch_triggered = is_nonfinite or (not math.isfinite(batch_loss_val)) or (batch_loss_val >= threshold)
+
+        num_items = len(batch.file_items)
+        item_losses: List[Optional[float]] = [None] * num_items
+        if per_sample_losses:
+            if len(per_sample_losses) == num_items:
+                item_losses = [float(x) for x in per_sample_losses]
+            elif num_items > 0 and len(per_sample_losses) % num_items == 0:
+                stride = len(per_sample_losses) // num_items
+                for idx in range(num_items):
+                    slot_vals = [float(per_sample_losses[idx + k * num_items]) for k in range(stride)]
+                    if any(not math.isfinite(v) for v in slot_vals):
+                        item_losses[idx] = float('nan')
+                    else:
+                        item_losses[idx] = max(slot_vals)
+
+        sample_triggered = any(
+            s is not None and ((not math.isfinite(s)) or s >= threshold)
+            for s in item_losses
+        )
+        if not (batch_triggered or sample_triggered):
+            return
+
+        timestep_vals: Optional[List[float]] = None
+        if timesteps is not None:
+            try:
+                timestep_vals = [float(x) for x in timesteps.detach().float().reshape(-1).cpu().tolist()]
+            except Exception:
+                timestep_vals = None
+
+        loss_label = "nan/inf" if (is_nonfinite or not math.isfinite(batch_loss_val)) else f"{batch_loss_val:.6f}"
+        lines = [
+            "=" * 72,
+            f"[HIGH LOSS ANALYST] Step {self.step_num} | batch_loss={loss_label} (threshold={threshold:.6f})",
+        ]
+        entries = []
+
+        for idx, file_item in enumerate(batch.file_items):
+            file_path = getattr(file_item, 'path', '') or ''
+            ds_cfg = getattr(file_item, 'dataset_config', None)
+            caption_ext = getattr(ds_cfg, 'caption_ext', None) if ds_cfg is not None else None
+            caption_file = None
+            caption_file_exists = False
+            if file_path and caption_ext:
+                caption_file = os.path.splitext(file_path)[0] + caption_ext
+                caption_file_exists = os.path.exists(caption_file)
+
+            prompt_used = None
+            if conditioned_prompts is not None and idx < len(conditioned_prompts):
+                prompt_used = conditioned_prompts[idx]
+            raw_caption = getattr(file_item, 'raw_caption', None)
+            if prompt_used is None:
+                prompt_used = getattr(file_item, 'caption', None)
+                if prompt_used is None:
+                    prompt_used = raw_caption
+
+            s_loss = item_losses[idx]
+            is_item_high = s_loss is not None and ((not math.isfinite(s_loss)) or s_loss >= threshold)
+            marker = "HIGH" if is_item_high else "    "
+            s_loss_str = (
+                "N/A"
+                if s_loss is None
+                else ("nan/inf" if not math.isfinite(s_loss) else f"{s_loss:.6f}")
+            )
+
+            t_val = None
+            if timestep_vals is not None and len(timestep_vals) > 0:
+                t_val = timestep_vals[idx % len(timestep_vals)]
+            t_str = f"{t_val:.1f}" if t_val is not None else "N/A"
+
+            cap_file_str = (
+                f"{caption_file} ({'exists' if caption_file_exists else 'missing/default'})"
+                if caption_file
+                else "N/A"
+            )
+            lines.append(
+                f"  [{idx}] {marker} loss={s_loss_str} | t={t_str} | file={file_path} | caption_file={cap_file_str}"
+            )
+            if prompt_used is not None:
+                lines.append(f"      caption_used={prompt_used!r}")
+            if raw_caption is not None and raw_caption != prompt_used:
+                lines.append(f"      raw_caption ={raw_caption!r}")
+
+            entries.append({
+                "index": idx,
+                "is_high": is_item_high,
+                "sample_loss": None if (s_loss is None or not math.isfinite(s_loss)) else s_loss,
+                "timestep": t_val,
+                "file_path": file_path,
+                "caption_file": caption_file,
+                "caption_file_exists": caption_file_exists,
+                "caption_used": prompt_used,
+                "raw_caption": raw_caption,
+            })
+
+        log_path = None
+        save_root = getattr(self, 'save_root', None)
+        if save_root and self.accelerator.is_local_main_process:
+            try:
+                os.makedirs(save_root, exist_ok=True)
+                log_path = os.path.join(save_root, "high_loss_samples.jsonl")
+                record = {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "step": int(self.step_num),
+                    "batch_loss": None if (is_nonfinite or not math.isfinite(batch_loss_val)) else batch_loss_val,
+                    "is_nonfinite": bool(is_nonfinite or not math.isfinite(batch_loss_val)),
+                    "threshold": float(threshold),
+                    "items": entries,
+                }
+                with open(log_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                lines.append(f"  Logged to: {log_path}")
+            except Exception:
+                pass
+
+        lines.append("=" * 72)
+        print_acc("\n".join(lines))
+
     def train_llm_accumulation(self, batch: DataLoaderBatchDTO, accum_scale: float = 1.0):
         """Text-generating models (BaseModel.is_llm): no noise, scheduler, VAE or prompt
         encoding. The model computes its own loss from the batch (cached media + captions)
@@ -1468,11 +1612,18 @@ class SDTrainer(BaseSDTrainProcess):
             with self.timer('llm_loss'):
                 loss = self.sd.get_llm_loss(batch)
             self.additional_logs.update(getattr(self.sd, "additional_loss_logs", None) or {})
-            if not torch.isfinite(loss):
+            raw_loss_is_finite = bool(torch.isfinite(loss).all().item())
+            if not raw_loss_is_finite:
                 print_acc("loss is nan")
                 loss = torch.zeros_like(loss).requires_grad_(True)
             with self.timer('backward'):
                 loss = loss * loss_multiplier.mean()
+                if self.train_config.high_loss_threshold is not None:
+                    self._analyze_high_loss_batch(
+                        batch=batch,
+                        batch_loss=loss.detach(),
+                        is_nonfinite=not raw_loss_is_finite,
+                    )
                 # backward stays inside the network context (see the note in the diffusion path)
                 self.accelerator.backward(loss * accum_scale if accum_scale != 1.0 else loss)
         return loss.detach()
@@ -1483,6 +1634,7 @@ class SDTrainer(BaseSDTrainProcess):
         # only; the returned loss stays unscaled for logging.
         if getattr(self.sd, 'is_llm', False):
             return self.train_llm_accumulation(batch, accum_scale=accum_scale)
+        self._last_per_sample_losses = None
         with torch.no_grad():
             self.timer.start('preprocess_batch')
             if isinstance(self.adapter, CustomAdapter):
@@ -2341,13 +2493,23 @@ class SDTrainer(BaseSDTrainProcess):
                         loss = loss + preservation_loss
 
                 # check if nan
-                if not torch.isfinite(loss):
+                raw_loss_is_finite = bool(torch.isfinite(loss).all().item())
+                if not raw_loss_is_finite:
                     print_acc("loss is nan")
                     loss = torch.zeros_like(loss).requires_grad_(True)
 
                 with self.timer('backward'):
                     # todo we have multiplier seperated. works for now as res are not in same batch, but need to change
                     loss = loss * loss_multiplier.mean()
+                    if self.train_config.high_loss_threshold is not None and not is_reg:
+                        self._analyze_high_loss_batch(
+                            batch=batch,
+                            batch_loss=loss.detach(),
+                            timesteps=timesteps,
+                            conditioned_prompts=conditioned_prompts,
+                            per_sample_losses=getattr(self, '_last_per_sample_losses', None),
+                            is_nonfinite=not raw_loss_is_finite,
+                        )
                     # IMPORTANT if gradient checkpointing do not leave with network when doing backward
                     # it will destroy the gradients. This is because the network is a context manager
                     # and will change the multipliers back to 0.0 when exiting. They will be

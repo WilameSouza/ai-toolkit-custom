@@ -317,6 +317,21 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'train.high_loss_threshold': {
+    title: 'High Loss Analyst Threshold',
+    description: (
+      <>
+        Optional minimum loss threshold for inspecting problematic training samples. Leave blank to disable.
+        <br />
+        <br />
+        When enabled, any non-regularization micro-batch whose loss (or individual sample loss when{' '}
+        <strong>Batch Size &gt; 1</strong>) reaches or exceeds this value will log the batch files, caption paths,
+        captions used, timesteps, and per-sample losses to both the console/UI log and{' '}
+        <code>high_loss_samples.jsonl</code> in the output folder. Compatible with <strong>Batch Size &gt; 1</strong>{' '}
+        and <strong>Gradient Accumulation &gt; 1</strong> (evaluates unscaled micro-batch loss).
+      </>
+    ),
+  },
   'train.do_differential_guidance': {
     title: 'Differential Guidance',
     description: (

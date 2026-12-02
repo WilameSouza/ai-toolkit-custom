@@ -824,6 +824,18 @@ export default function SimpleJob({
                     onChange={value => setJobConfig(value, 'config.process[0].train.loss_type')}
                     options={lossTypeOptions}
                   />
+                  <NumberInput
+                    label="High Loss Threshold"
+                    className="pt-2"
+                    docKey="train.high_loss_threshold"
+                    value={jobConfig.config.process[0].train.high_loss_threshold ?? null}
+                    onChange={value =>
+                      setJobConfig(value == null ? undefined : value, 'config.process[0].train.high_loss_threshold')
+                    }
+                    placeholder="Disabled"
+                    min={0}
+                    allowEmpty
+                  />
                   {modelArch?.additionalSections?.includes('train.audio_loss_multiplier') && (
                     <NumberInput
                       label="Audio Loss Multiplier"

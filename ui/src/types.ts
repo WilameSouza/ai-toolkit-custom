@@ -194,6 +194,7 @@ export interface TrainConfig {
   pool_datasets?: boolean;
   audio_loss_multiplier?: number;
   max_loss?: number | null;
+  high_loss_threshold?: number | null;
   validation_config?: ValidationConfig;
   do_guidance_loss?: boolean;
   guidance_loss_target?: number;

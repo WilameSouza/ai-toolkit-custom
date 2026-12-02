@@ -624,6 +624,16 @@ class TrainConfig:
         self.max_loss_debug: bool = kwargs.get("max_loss_debug", False)
         # will clip the loss to this amount to prevent wild outliers
         self.max_loss: Optional[float] = kwargs.get("max_loss", None)
+        # high loss analyst: only active when explicitly set (> 0)
+        raw_high_loss_threshold = kwargs.get("high_loss_threshold", None)
+        if isinstance(raw_high_loss_threshold, str) and raw_high_loss_threshold.strip() == '':
+            raw_high_loss_threshold = None
+        if raw_high_loss_threshold is not None:
+            self.high_loss_threshold: Optional[float] = float(raw_high_loss_threshold)
+            if self.high_loss_threshold <= 0:
+                raise ValueError(f"high_loss_threshold must be greater than 0, got {self.high_loss_threshold}")
+        else:
+            self.high_loss_threshold: Optional[float] = None
         self.validation_config: Optional[ValidationConfig] = None
         validation = kwargs.get('validation_config', None)
         if validation is not None:
