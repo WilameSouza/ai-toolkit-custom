@@ -1029,6 +1029,30 @@ class SDTrainer(BaseSDTrainProcess):
                 # video B,C,T,H,W
                 mask_multiplier = mask_multiplier.unsqueeze(2)  # add time dimension back for video
                 mask_multiplier = mask_multiplier.repeat(1, 1, noise_pred.shape[2], 1, 1)
+            elif isinstance(mask_multiplier, torch.Tensor) and loss.dim() == 4 and mask_multiplier.dim() == 4:
+                if mask_multiplier.shape[1] != loss.shape[1] and mask_multiplier.shape[1] != 1:
+                    mask_multiplier = mask_multiplier[:, :1, :, :]
+                if (
+                    (mask_multiplier.shape[2] != 1 or mask_multiplier.shape[3] != 1)
+                    and (mask_multiplier.shape[2], mask_multiplier.shape[3]) != (loss.shape[2], loss.shape[3])
+                ):
+                    if (
+                        (mask_multiplier.shape[2] + 1) // 2 == loss.shape[2]
+                        and (mask_multiplier.shape[3] + 1) // 2 == loss.shape[3]
+                    ):
+                        mask_multiplier = torch.nn.functional.avg_pool2d(
+                            mask_multiplier.float(), kernel_size=2, stride=2, ceil_mode=True
+                        )
+                    else:
+                        mask_multiplier = torch.nn.functional.interpolate(
+                            mask_multiplier.float(),
+                            size=(loss.shape[2], loss.shape[3]),
+                            mode='area',
+                        )
+                    mean_val = mask_multiplier.mean()
+                    if mean_val > 0:
+                        mask_multiplier = mask_multiplier / mean_val
+                    mask_multiplier = mask_multiplier.to(dtype=loss.dtype)
             loss = loss * mask_multiplier
         except Exception as e:
             # todo handle mask with video models
