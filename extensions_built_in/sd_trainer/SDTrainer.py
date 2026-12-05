@@ -112,7 +112,9 @@ class SDTrainer(BaseSDTrainProcess):
             self.do_prior_prediction = True
         
         # store the loss target for a batch so we can use it in a loss
-        self._guidance_loss_target_batch: float = 0.0
+        self._guidance_loss_active_batch: bool = bool(self.train_config.do_guidance_loss)
+        self._guidance_loss_target_batch: Union[float, List[float]] = 0.0
+        self._last_guidance_threshold_multiplier: float = 1.0
         if isinstance(self.train_config.guidance_loss_target, (int, float)):
             self._guidance_loss_target_batch = float(self.train_config.guidance_loss_target)
         elif isinstance(self.train_config.guidance_loss_target, list):
@@ -777,7 +779,9 @@ class SDTrainer(BaseSDTrainProcess):
             else:
                 raise ValueError(f"Unknown diffusion feature extractor version {self.dfe.version}")
         
-        if self.train_config.do_guidance_loss:
+        guidance_active, _ = self.get_effective_guidance_loss_config(batch)
+        guidance_scale_mean_for_threshold: Optional[float] = None
+        if guidance_active:
             with torch.no_grad():
                 # we make cached blank prompt embeds that match the batch size
                 unconditional_embeds = concat_prompt_embeds(
@@ -828,6 +832,10 @@ class SDTrainer(BaseSDTrainProcess):
 
                 unconditional_target = unconditional_target * alpha
                 target = unconditional_target + guidance_scale * (target - unconditional_target)
+                if isinstance(guidance_scale, torch.Tensor):
+                    guidance_scale_mean_for_threshold = float(guidance_scale.detach().float().mean().item())
+                else:
+                    guidance_scale_mean_for_threshold = float(guidance_scale)
 
                 # joint audio models carry their audio pred/target on the pred
                 # DTOs. Extrapolate the audio target the same way so the audio
@@ -997,6 +1005,20 @@ class SDTrainer(BaseSDTrainProcess):
                 elif len(loss.shape) == 5:
                     timestep_weight = timestep_weight.view(-1, 1, 1, 1, 1).detach()
                 loss = loss * timestep_weight
+
+        if (
+            guidance_scale_mean_for_threshold is not None
+            and not self.train_config.t0_loss_target
+            and loss_target not in ('source', 'unaugmented')
+        ):
+            g_eff = max(1.0, guidance_scale_mean_for_threshold)
+            eff_loss_type = self.get_effective_loss_type(batch)
+            if eff_loss_type in ('mae', 'huber', 'pseudo_huber'):
+                self._last_guidance_threshold_multiplier = g_eff
+            else:
+                self._last_guidance_threshold_multiplier = g_eff ** 2
+        else:
+            self._last_guidance_threshold_multiplier = 1.0
 
         if dopsd_normal_target is not None:
             if effective_loss_type == "mae":
@@ -1417,7 +1439,8 @@ class SDTrainer(BaseSDTrainProcess):
                 unconditional_embeds = unconditional_embeds.to(self.device_torch, dtype=dtype).detach()
             
             guidance_embedding_scale = self.train_config.cfg_scale
-            if self.train_config.do_guidance_loss:
+            guidance_active, _ = self.get_effective_guidance_loss_config(batch)
+            if guidance_active:
                 guidance_embedding_scale = self._guidance_loss_target_batch
 
             prior_pred = self.sd.predict_noise(
@@ -1471,7 +1494,10 @@ class SDTrainer(BaseSDTrainProcess):
     ):
         dtype = get_torch_dtype(self.train_config.dtype)
         guidance_embedding_scale = self.train_config.cfg_scale
-        if self.train_config.do_guidance_loss:
+        guidance_active = getattr(self, '_guidance_loss_active_batch', bool(self.train_config.do_guidance_loss))
+        if batch is not None:
+            guidance_active, _ = self.get_effective_guidance_loss_config(batch)
+        if guidance_active:
             guidance_embedding_scale = self._guidance_loss_target_batch
         return self.sd.predict_noise(
             latents=noisy_latents.to(self.device_torch, dtype=dtype),
@@ -1496,14 +1522,18 @@ class SDTrainer(BaseSDTrainProcess):
         conditioned_prompts: Optional[List[str]] = None,
         per_sample_losses: Optional[List[float]] = None,
         is_nonfinite: bool = False,
+        threshold_multiplier: float = 1.0,
     ):
-        threshold = getattr(self.train_config, 'high_loss_threshold', None)
-        if threshold is None:
+        base_threshold = getattr(self.train_config, 'high_loss_threshold', None)
+        if base_threshold is None:
             return
         if batch is None or not getattr(batch, 'file_items', None):
             return
         if any(getattr(item, 'is_reg', False) for item in batch.file_items):
             return
+
+        guidance_factor = max(1.0, float(threshold_multiplier))
+        threshold = float(base_threshold) * guidance_factor
 
         batch_loss_val = float(batch_loss.detach().item())
         batch_triggered = is_nonfinite or (not math.isfinite(batch_loss_val)) or (batch_loss_val >= threshold)
@@ -1537,9 +1567,14 @@ class SDTrainer(BaseSDTrainProcess):
                 timestep_vals = None
 
         loss_label = "nan/inf" if (is_nonfinite or not math.isfinite(batch_loss_val)) else f"{batch_loss_val:.6f}"
+        threshold_desc = (
+            f"threshold={threshold:.6f} (base={float(base_threshold):.6f}, guidance_factor={guidance_factor:.2f}x)"
+            if guidance_factor > 1.0
+            else f"threshold={threshold:.6f}"
+        )
         lines = [
             "=" * 72,
-            f"[HIGH LOSS ANALYST] Step {self.step_num} | batch_loss={loss_label} (threshold={threshold:.6f})",
+            f"[HIGH LOSS ANALYST] Step {self.step_num} | batch_loss={loss_label} ({threshold_desc})",
         ]
         entries = []
 
@@ -1613,6 +1648,8 @@ class SDTrainer(BaseSDTrainProcess):
                     "batch_loss": None if (is_nonfinite or not math.isfinite(batch_loss_val)) else batch_loss_val,
                     "is_nonfinite": bool(is_nonfinite or not math.isfinite(batch_loss_val)),
                     "threshold": float(threshold),
+                    "base_threshold": float(base_threshold),
+                    "guidance_threshold_multiplier": float(guidance_factor),
                     "items": entries,
                 }
                 with open(log_path, "a", encoding="utf-8") as f:
@@ -1659,6 +1696,7 @@ class SDTrainer(BaseSDTrainProcess):
         if getattr(self.sd, 'is_llm', False):
             return self.train_llm_accumulation(batch, accum_scale=accum_scale)
         self._last_per_sample_losses = None
+        self._last_guidance_threshold_multiplier = 1.0
         with torch.no_grad():
             self.timer.start('preprocess_batch')
             if isinstance(self.adapter, CustomAdapter):
@@ -2235,17 +2273,25 @@ class SDTrainer(BaseSDTrainProcess):
                     else:
                         self.adapter.set_reference_images(None)
 
-                if self.train_config.do_guidance_loss and isinstance(self.train_config.guidance_loss_target, list):
-                    batch_size = noisy_latents.shape[0]
-                    # update the guidance value, random float between guidance_loss_target[0] and guidance_loss_target[1]
-                    # sample before the prior prediction so the prior, main, uncond, and
-                    # preservation passes all run at the same guidance values
-                    self._guidance_loss_target_batch = [
-                        random.uniform(
-                            self.train_config.guidance_loss_target[0],
-                            self.train_config.guidance_loss_target[1]
-                        ) for _ in range(batch_size)
-                    ]
+                guidance_active, guidance_target = self.get_effective_guidance_loss_config(batch)
+                self._guidance_loss_active_batch = guidance_active
+                self._last_guidance_threshold_multiplier = 1.0
+                if guidance_active:
+                    if isinstance(guidance_target, list):
+                        batch_size = noisy_latents.shape[0]
+                        # update the guidance value, random float between guidance_target[0] and guidance_target[1]
+                        # sample before the prior prediction so the prior, main, uncond, and
+                        # preservation passes all run at the same guidance values
+                        self._guidance_loss_target_batch = [
+                            random.uniform(
+                                guidance_target[0],
+                                guidance_target[1]
+                            ) for _ in range(batch_size)
+                        ]
+                    else:
+                        self._guidance_loss_target_batch = float(guidance_target)
+                else:
+                    self._guidance_loss_target_batch = 0.0
 
                 prior_pred = None
 
@@ -2533,6 +2579,7 @@ class SDTrainer(BaseSDTrainProcess):
                             conditioned_prompts=conditioned_prompts,
                             per_sample_losses=getattr(self, '_last_per_sample_losses', None),
                             is_nonfinite=not raw_loss_is_finite,
+                            threshold_multiplier=getattr(self, '_last_guidance_threshold_multiplier', 1.0),
                         )
                     # IMPORTANT if gradient checkpointing do not leave with network when doing backward
                     # it will destroy the gradients. This is because the network is a context manager

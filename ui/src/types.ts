@@ -140,6 +140,7 @@ export interface DatasetConfig {
   content_or_style?: string | null;
   loss_type?: string | null;
   lr?: number | null;
+  guidance_loss_target?: number | number[] | null;
 }
 
 export interface EMAConfig {

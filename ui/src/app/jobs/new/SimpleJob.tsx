@@ -112,7 +112,14 @@ export default function SimpleJob({
 
   const isPoolDatasetsEnabled = Boolean(jobConfig.config.process[0].train.pool_datasets);
   const hasAnyDatasetOverrides = jobConfig.config.process[0].datasets.some(
-    d => Boolean(d.timestep_type || d.content_or_style || d.loss_type || (d.lr !== undefined && d.lr !== null)),
+    d =>
+      Boolean(
+        d.timestep_type ||
+          d.content_or_style ||
+          d.loss_type ||
+          (d.lr !== undefined && d.lr !== null) ||
+          (d.guidance_loss_target !== undefined && d.guidance_loss_target !== null),
+      ),
   );
 
   const taggedSampleArr: Record<string, any>[] | null = useMemo(() => {
@@ -1507,6 +1514,9 @@ export default function SimpleJob({
                       dataset.content_or_style,
                       dataset.loss_type,
                       dataset.lr !== undefined && dataset.lr !== null ? dataset.lr : null,
+                      dataset.guidance_loss_target !== undefined && dataset.guidance_loss_target !== null
+                        ? dataset.guidance_loss_target
+                        : null,
                     ].filter(v => v !== undefined && v !== null && v !== '').length;
                     const globalTimestepLabel =
                       timestepTypeOptions.find(o => o.value === jobConfig.config.process[0].train.timestep_type)?.label ||
@@ -1517,6 +1527,9 @@ export default function SimpleJob({
                     const globalLossLabel =
                       lossTypeOptions.find(o => o.value === jobConfig.config.process[0].train.loss_type)?.label ||
                       jobConfig.config.process[0].train.loss_type;
+                    const globalGuidanceLabel = jobConfig.config.process[0].train.do_guidance_loss
+                      ? `${jobConfig.config.process[0].train.guidance_loss_target ?? 4.0}`
+                      : 'Disabled';
 
                     return (
                       <Disclosure
@@ -1550,13 +1563,13 @@ export default function SimpleJob({
                                 <div className="mb-3 flex items-start gap-2 rounded border border-amber-700/70 bg-amber-950/40 px-3 py-2 text-xs text-amber-300">
                                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                                   <span>
-                                    Pool Datasets is enabled. Per-dataset Timestep Type, Timestep Bias, Loss Type, and
-                                    Learning Rate overrides require Pool Datasets to be disabled and will be ignored
-                                    during training (global train settings will be used).
+                                    Pool Datasets is enabled. Per-dataset Timestep Type, Timestep Bias, Loss Type,
+                                    Learning Rate, and Guidance Loss Target overrides require Pool Datasets to be disabled
+                                    and will be ignored during training (global train settings will be used).
                                   </span>
                                 </div>
                               )}
-                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                                 <SelectInput
                                   label="Timestep Type"
                                   docKey="datasets.timestep_type"
@@ -1617,6 +1630,25 @@ export default function SimpleJob({
                                     )
                                   }
                                   placeholder={`Global (${jobConfig.config.process[0].train.lr})`}
+                                  min={0}
+                                  allowEmpty
+                                />
+                                <NumberInput
+                                  label="Guidance Loss Target"
+                                  docKey="datasets.guidance_loss_target"
+                                  value={
+                                    typeof dataset.guidance_loss_target === 'number'
+                                      ? dataset.guidance_loss_target
+                                      : null
+                                  }
+                                  disabled={isPoolDatasetsEnabled}
+                                  onChange={value =>
+                                    setJobConfig(
+                                      value == null ? undefined : value,
+                                      `config.process[0].datasets[${i}].guidance_loss_target`,
+                                    )
+                                  }
+                                  placeholder={`Global (${globalGuidanceLabel})`}
                                   min={0}
                                   allowEmpty
                                 />

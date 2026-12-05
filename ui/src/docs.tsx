@@ -311,9 +311,9 @@ const docs: { [key: string]: ConfigDoc } = {
         the same batch size.
         <br />
         <br />
-        <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, and Learning Rate)
-        require Pool Datasets to be disabled. When Pool Datasets is enabled, per-dataset training overrides are ignored
-        and the global training settings are used instead.
+        <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, Learning Rate, and
+        Guidance Loss Target) require Pool Datasets to be disabled. When Pool Datasets is enabled, per-dataset training
+        overrides are ignored and the global training settings are used instead.
       </>
     ),
   },
@@ -482,6 +482,18 @@ const docs: { [key: string]: ConfigDoc } = {
         Sets an absolute Learning Rate override for optimizer steps triggered by this dataset (scaled along with the
         global LR scheduler). Leave blank to inherit the global Learning Rate. Requires <strong>Pool Datasets</strong> to
         be disabled.
+      </>
+    ),
+  },
+  'datasets.guidance_loss_target': {
+    title: 'Dataset Guidance Loss Target',
+    description: (
+      <>
+        Controls Contrastive Guidance Loss selectively for batches from this dataset (works on regularization datasets
+        too). Leave blank to inherit the global setting; set to <strong>1.0 or lower</strong> to disable guidance loss
+        for this dataset; set <strong>above 1.0</strong> (e.g. 3.0 or 4.0) to activate contrastive guidance loss on this
+        dataset even when global Contrastive Guidance Loss is off. High Loss Threshold automatically adapts per
+        micro-batch when guidance is active. Requires <strong>Pool Datasets</strong> to be disabled.
       </>
     ),
   },

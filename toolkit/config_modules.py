@@ -1152,10 +1152,47 @@ class DatasetConfig:
         else:
             self.lr: Optional[float] = None
 
+        raw_guidance_loss_target = kwargs.get('guidance_loss_target', None)
+        if isinstance(raw_guidance_loss_target, str):
+            raw_guidance_loss_target = raw_guidance_loss_target.strip()
+            if raw_guidance_loss_target == '':
+                raw_guidance_loss_target = None
+        if isinstance(raw_guidance_loss_target, tuple):
+            raw_guidance_loss_target = list(raw_guidance_loss_target)
+        if raw_guidance_loss_target is None:
+            self.guidance_loss_target: Optional[Union[float, List[float]]] = None
+        elif isinstance(raw_guidance_loss_target, list):
+            if len(raw_guidance_loss_target) != 2:
+                raise ValueError(
+                    f"Dataset guidance_loss_target range must have 2 elements [min, max], got {raw_guidance_loss_target}"
+                )
+            lo = float(raw_guidance_loss_target[0])
+            hi = float(raw_guidance_loss_target[1])
+            if lo < 0 or hi < 0:
+                raise ValueError(
+                    f"Dataset guidance_loss_target values must be >= 0, got {raw_guidance_loss_target}"
+                )
+            if lo > hi:
+                raise ValueError(
+                    f"Dataset guidance_loss_target min must be <= max, got {raw_guidance_loss_target}"
+                )
+            self.guidance_loss_target = [lo, hi]
+        else:
+            val = float(raw_guidance_loss_target)
+            if val < 0:
+                raise ValueError(f"Dataset guidance_loss_target must be >= 0, got {val}")
+            self.guidance_loss_target = val
+
     def has_training_overrides(self) -> bool:
         return any(
             v is not None
-            for v in (self.timestep_type, self.content_or_style, self.loss_type, self.lr)
+            for v in (
+                self.timestep_type,
+                self.content_or_style,
+                self.loss_type,
+                self.lr,
+                self.guidance_loss_target,
+            )
         )
 
 
@@ -1597,9 +1634,22 @@ def validate_configs(
         if model_config.use_flux_cfg:
             # bypass the embedding
             train_config.bypass_guidance_embedding = True
-    if train_config.bypass_guidance_embedding and train_config.do_guidance_loss:
+    has_dataset_guidance_loss = False
+    if not train_config.pool_datasets:
+        for dataset in dataset_configs:
+            target = getattr(dataset, 'guidance_loss_target', None)
+            if target is None:
+                continue
+            if isinstance(target, list):
+                if max(target) > 1.0:
+                    has_dataset_guidance_loss = True
+                    break
+            elif target > 1.0:
+                has_dataset_guidance_loss = True
+                break
+    if train_config.bypass_guidance_embedding and (train_config.do_guidance_loss or has_dataset_guidance_loss):
         raise ValueError("Cannot bypass guidance embedding and do guidance loss at the same time. "
-                         "Please set bypass_guidance_embedding to False or do_guidance_loss to False.")
+                         "Please set bypass_guidance_embedding to False or disable guidance loss.")
         
     if model_config.accuracy_recovery_adapter is not None:
         if model_config.assistant_lora_path is not None:
@@ -1625,6 +1675,6 @@ def validate_configs(
     if train_config.pool_datasets and any(dataset.has_training_overrides() for dataset in dataset_configs):
         print(
             "WARNING: train.pool_datasets is enabled. Per-dataset overrides "
-            "(timestep_type, content_or_style, loss_type, lr) require pool_datasets to be disabled "
+            "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target) require pool_datasets to be disabled "
             "and will be ignored; global train settings will be used instead."
         )

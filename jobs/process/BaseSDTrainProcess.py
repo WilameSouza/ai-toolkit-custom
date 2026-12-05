@@ -8,7 +8,7 @@ from collections import OrderedDict
 import os
 import re
 import traceback
-from typing import Union, List, Optional
+from typing import Union, List, Optional, Tuple
 
 import numpy as np
 import yaml
@@ -189,7 +189,7 @@ class BaseSDTrainProcess(BaseTrainProcess):
         ):
             print_acc(
                 "WARNING: train.pool_datasets is enabled. Per-dataset training overrides "
-                "(timestep_type, content_or_style, loss_type, lr) require pool_datasets to be disabled "
+                "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target) require pool_datasets to be disabled "
                 "and will be ignored; global train settings will be used instead."
             )
 
@@ -1089,6 +1089,19 @@ class BaseSDTrainProcess(BaseTrainProcess):
         if ds_config is not None and getattr(ds_config, 'lr', None) is not None:
             return ds_config.lr
         return None
+
+    def get_effective_guidance_loss_config(
+        self, batch: Optional['DataLoaderBatchDTO'] = None
+    ) -> Tuple[bool, Union[float, List[float]]]:
+        ds_config = self.get_batch_dataset_config(batch)
+        if ds_config is not None and getattr(ds_config, 'guidance_loss_target', None) is not None:
+            ds_target = ds_config.guidance_loss_target
+            if isinstance(ds_target, list):
+                is_active = len(ds_target) == 2 and max(ds_target) > 1.0
+                return is_active, ds_target
+            val = float(ds_target)
+            return val > 1.0, val
+        return bool(self.train_config.do_guidance_loss), self.train_config.guidance_loss_target
 
     def process_general_training_batch(self, batch: 'DataLoaderBatchDTO'):
         with torch.no_grad():
