@@ -312,9 +312,22 @@ const docs: { [key: string]: ConfigDoc } = {
         <br />
         <br />
         <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, Learning Rate,
-        Guidance Loss Target, Min Denoising Steps, and Max Denoising Steps) require Pool Datasets to be disabled. When
-        Pool Datasets is enabled, per-dataset training overrides are ignored and the global training settings are used
-        instead.
+        Guidance Loss Target, Min Denoising Steps, Max Denoising Steps, and Shuffle Dataset) require Pool Datasets to
+        be disabled. When Pool Datasets is enabled, per-dataset training overrides are ignored and the global training
+        settings are used instead.
+      </>
+    ),
+  },
+  'train.shuffle_datasets': {
+    title: 'Shuffle Datasets',
+    description: (
+      <>
+        Enabled by default. Shuffles files inside aspect-ratio buckets and shuffles batch order across epochs.
+        <br />
+        <br />
+        Uncheck to disable dataset shuffling globally (for both training and regularization datasets unless overridden per
+        dataset): folder datasets are sorted in natural filename order, bucket item order is preserved, and batches run
+        sequentially in deterministic order.
       </>
     ),
   },
@@ -515,6 +528,17 @@ const docs: { [key: string]: ConfigDoc } = {
         Maximum scheduler step index sampled for batches from this dataset (default global is <code>999</code>, which
         corresponds to minimum noise / timestep <code>~1</code>). Leave blank to inherit the global setting. Requires{' '}
         <strong>Pool Datasets</strong> to be disabled.
+      </>
+    ),
+  },
+  'datasets.shuffle': {
+    title: 'Dataset Shuffle Override',
+    description: (
+      <>
+        Overrides the global <strong>Shuffle Datasets</strong> setting for this dataset. Choose{' '}
+        <strong>Disabled</strong> to sort folder files in natural filename order, preserve order inside buckets, and
+        keep batches from this dataset sequential across epochs. Leave on <strong>Use Global</strong> to inherit the
+        global setting. Requires <strong>Pool Datasets</strong> to be disabled.
       </>
     ),
   },

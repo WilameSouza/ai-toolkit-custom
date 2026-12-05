@@ -143,6 +143,7 @@ export interface DatasetConfig {
   guidance_loss_target?: number | number[] | null;
   min_denoising_steps?: number | null;
   max_denoising_steps?: number | null;
+  shuffle?: boolean | null;
 }
 
 export interface EMAConfig {
@@ -203,6 +204,7 @@ export interface TrainConfig {
   guidance_loss_target?: number;
   min_denoising_steps?: number;
   max_denoising_steps?: number;
+  shuffle_datasets?: boolean;
 }
 
 export interface QuantizeKwargsConfig {

@@ -120,7 +120,8 @@ export default function SimpleJob({
           (d.lr !== undefined && d.lr !== null) ||
           (d.guidance_loss_target !== undefined && d.guidance_loss_target !== null) ||
           (d.min_denoising_steps !== undefined && d.min_denoising_steps !== null) ||
-          (d.max_denoising_steps !== undefined && d.max_denoising_steps !== null),
+          (d.max_denoising_steps !== undefined && d.max_denoising_steps !== null) ||
+          (d.shuffle !== undefined && d.shuffle !== null),
       ),
   );
 
@@ -1215,6 +1216,17 @@ export default function SimpleJob({
                     </div>
                   )}
                 </div>
+                <div>
+                  <Checkbox
+                    label="Shuffle Datasets"
+                    docKey={'train.shuffle_datasets'}
+                    className="pt-1"
+                    checked={jobConfig.config.process[0].train.shuffle_datasets !== false}
+                    onChange={value => {
+                      setJobConfig(value ? undefined : false, 'config.process[0].train.shuffle_datasets');
+                    }}
+                  />
+                </div>
               </div>
             </Card>
           )}
@@ -1525,6 +1537,7 @@ export default function SimpleJob({
                       dataset.max_denoising_steps !== undefined && dataset.max_denoising_steps !== null
                         ? dataset.max_denoising_steps
                         : null,
+                      dataset.shuffle !== undefined && dataset.shuffle !== null ? dataset.shuffle : null,
                     ].filter(v => v !== undefined && v !== null && v !== '').length;
                     const globalTimestepLabel =
                       timestepTypeOptions.find(o => o.value === jobConfig.config.process[0].train.timestep_type)?.label ||
@@ -1540,6 +1553,8 @@ export default function SimpleJob({
                       : 'Disabled';
                     const globalMinStepsLabel = jobConfig.config.process[0].train.min_denoising_steps ?? 0;
                     const globalMaxStepsLabel = jobConfig.config.process[0].train.max_denoising_steps ?? 999;
+                    const globalShuffleLabel =
+                      jobConfig.config.process[0].train.shuffle_datasets !== false ? 'Enabled' : 'Disabled';
 
                     return (
                       <Disclosure
@@ -1574,9 +1589,9 @@ export default function SimpleJob({
                                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                                   <span>
                                     Pool Datasets is enabled. Per-dataset Timestep Type, Timestep Bias, Loss Type,
-                                    Learning Rate, Guidance Loss Target, Min Denoising Steps, and Max Denoising Steps
-                                    overrides require Pool Datasets to be disabled and will be ignored during training
-                                    (global train settings will be used).
+                                    Learning Rate, Guidance Loss Target, Min Denoising Steps, Max Denoising Steps, and
+                                    Shuffle Dataset overrides require Pool Datasets to be disabled and will be ignored
+                                    during training (global train settings will be used).
                                   </span>
                                 </div>
                               )}
@@ -1692,6 +1707,25 @@ export default function SimpleJob({
                                   placeholder={`Global (${globalMaxStepsLabel})`}
                                   min={0}
                                   allowEmpty
+                                />
+                                <SelectInput
+                                  label="Shuffle Dataset"
+                                  docKey="datasets.shuffle"
+                                  value={
+                                    dataset.shuffle === true ? 'true' : dataset.shuffle === false ? 'false' : ''
+                                  }
+                                  disabled={isPoolDatasetsEnabled}
+                                  onChange={value =>
+                                    setJobConfig(
+                                      value === '' ? undefined : value === 'true',
+                                      `config.process[0].datasets[${i}].shuffle`,
+                                    )
+                                  }
+                                  options={[
+                                    { value: '', label: `Use Global (${globalShuffleLabel})` },
+                                    { value: 'true', label: 'Enabled' },
+                                    { value: 'false', label: 'Disabled' },
+                                  ]}
                                 />
                               </div>
                             </DisclosurePanel>

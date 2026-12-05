@@ -574,6 +574,22 @@ class TrainConfig:
         # merge all datasets into one file list so buckets/batches mix across folders;
         # reg datasets pool separately from non-reg ones
         self.pool_datasets: bool = kwargs.get('pool_datasets', False)
+        # global dataset shuffling (true by default; false preserves natural filename and sequential batch order)
+        raw_shuffle_datasets = kwargs.get('shuffle_datasets', None)
+        if raw_shuffle_datasets is None:
+            raw_shuffle_datasets = kwargs.get('shuffle', True)
+        if isinstance(raw_shuffle_datasets, str):
+            norm_shuffle = raw_shuffle_datasets.strip().lower()
+            if norm_shuffle in ('true', '1', 'yes', ''):
+                self.shuffle_datasets: bool = True
+            elif norm_shuffle in ('false', '0', 'no'):
+                self.shuffle_datasets = False
+            else:
+                raise ValueError(
+                    f"Invalid train shuffle_datasets value '{raw_shuffle_datasets}'. Must be true or false."
+                )
+        else:
+            self.shuffle_datasets: bool = bool(raw_shuffle_datasets)
         # for swapping which parameters are trained during training
         self.do_paramiter_swapping = kwargs.get('do_paramiter_swapping', False)
         # 0.1 is 10% of the parameters active at a time lower is less vram, higher is more
@@ -1217,6 +1233,21 @@ class DatasetConfig:
                 f"max_denoising_steps ({self.max_denoising_steps})"
             )
 
+        raw_shuffle = kwargs.get('shuffle', None)
+        if isinstance(raw_shuffle, str):
+            norm_shuffle = raw_shuffle.strip().lower()
+            if norm_shuffle == '':
+                raw_shuffle = None
+            elif norm_shuffle in ('true', '1', 'yes'):
+                raw_shuffle = True
+            elif norm_shuffle in ('false', '0', 'no'):
+                raw_shuffle = False
+            else:
+                raise ValueError(
+                    f"Invalid dataset shuffle value '{raw_shuffle}'. Must be true, false, or null."
+                )
+        self.shuffle: Optional[bool] = bool(raw_shuffle) if raw_shuffle is not None else None
+
     def has_training_overrides(self) -> bool:
         return any(
             v is not None
@@ -1228,6 +1259,7 @@ class DatasetConfig:
                 self.guidance_loss_target,
                 self.min_denoising_steps,
                 self.max_denoising_steps,
+                self.shuffle,
             )
         )
 
@@ -1730,6 +1762,6 @@ def validate_configs(
         print(
             "WARNING: train.pool_datasets is enabled. Per-dataset overrides "
             "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target, "
-            "min_denoising_steps, max_denoising_steps) require pool_datasets to be disabled "
+            "min_denoising_steps, max_denoising_steps, shuffle) require pool_datasets to be disabled "
             "and will be ignored; global train settings will be used instead."
         )

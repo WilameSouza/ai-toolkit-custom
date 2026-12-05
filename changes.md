@@ -7,6 +7,7 @@
 - **WebUI Advanced Training Overrides & Pool Datasets Safeguards (`SimpleJob.tsx`, `types.ts`, `docs.tsx`)**: Adds the collapsible **Advanced Training Overrides** panel per dataset card with active override counter, inherited global value placeholders, contextual docs, and automatic disable + warning banner when `pool_datasets` is enabled (planned and executed by Aisha 💜)
 - **Huber Loss Backend Support (`SDTrainer.py`)**: Implements `torch.nn.functional.huber_loss` when `loss_type` resolves to `huber` across main loss, D-OPSD bleed loss, and inverted masked prior loss (planned and executed by Aisha 💜)
 - **Optional Empty Numeric Inputs (`allowEmpty` in `NumberInput`, `formInputs.tsx`)**: Allows clearing optional numeric WebUI inputs back to `undefined`/inherit state instead of snapping to `0` (planned and executed by Aisha 💜)
+- **Global & Per-dataset Shuffle Control (`train.shuffle_datasets`, `datasets[].shuffle`, `DatasetAwareSampler`)**: Allows disabling dataset shuffling globally or per dataset in YAML and WebUI, sorting folder files in natural filename order, preserving bucket order, and iterating batches sequentially across epochs (planned by Wilame & Aisha 💜, executed by Aisha 💜)
 
 # Functions changed
 
@@ -17,6 +18,7 @@
   - Fixed `wavelet_loss` + dataset mask (`mask_multiplier`) shape mismatch in `calculate_loss` by aligning channels and resizing spatial dimensions via `avg_pool2d` / `interpolate(..., mode='area')` while normalizing the mask mean back to `1.0` (reported by Wilame, planned and executed by Aisha 💜)
   - Updated `hook_train_loop` and `train_single_accumulation` to average per-dataset `lr` across gradient accumulation micro-batches, capture per-sample losses, and trigger `_analyze_high_loss_batch` on unscaled micro-batch losses (planned by Wilame & Aisha 💜, executed by Aisha 💜)
 - **`get_targeted_guidance_loss` (`toolkit/guidance.py`)**: Updated flow-matching scheduler setup to respect per-dataset `timestep_type` overrides when `pool_datasets` is disabled (planned and executed by Aisha 💜)
+- **DataLoader & Bucketing (`toolkit/data_loader.py`, `toolkit/dataloader_mixins.py`, `toolkit/config_modules.py`, `jobs/process/BaseSDTrainProcess.py`)**: Added `train.shuffle_datasets` (with `train.shuffle` YAML alias) and `datasets[].shuffle`, natural path sorting (`_natural_sort_key`), conditional `shuffle_buckets()` skip, `DatasetAwareSampler` for mixed per-dataset shuffle setups, and `pool_datasets` fallback warnings (planned by Wilame & Aisha 💜, executed by Aisha 💜)
 
 # Detailed use and explaining
 
@@ -47,6 +49,14 @@
 ## `wavelet_loss` + Dataset Mask Fix (`mask_multiplier`)
 - **Problem fixed**: Datasets with masks (`mask_path` or `alpha_mask`) previously raised a tensor dimension mismatch error when trained with `loss_type: wavelet` because the wavelet decomposition reduces spatial dimensions.
 - **How it works**: Before multiplying `loss * mask_multiplier` in `SDTrainer.calculate_loss`, `mask_multiplier` channel count is aligned to `loss` and its spatial resolution is downsampled via `avg_pool2d` (or `interpolate(..., mode='area')`), renormalizing the mean to `1.0` so loss scaling remains consistent.
+
+## Global & Per-dataset Shuffle Control (`train.shuffle_datasets`, `datasets[].shuffle`)
+- **How to use (YAML / WebUI)**: Uncheck **Shuffle Datasets** under **Advanced** (`train.shuffle_datasets: false`, or `train.shuffle: false` in YAML) to disable shuffling globally for both training and regularization datasets, or set **Shuffle Dataset** (`datasets[].shuffle`: `true`, `false`, or `null` to inherit) inside **Advanced Training Overrides** per dataset.
+- **How it works**:
+  - When shuffling resolves to `false` on a folder-based dataset, scanned files are sorted using natural filename ordering (`img2.png` before `img10.png`), while JSON manifests preserve their declared key order.
+  - Inside `setup_buckets()`, `shuffle_buckets()` is skipped so items inside every resolution bucket remain in natural appearance order and `build_batch_indices()` builds batches sequentially.
+  - When all datasets are unshuffled, `DataLoader` runs with `shuffle=False` (pure sequential bucket and batch progression across epochs). When a run mixes shuffled and unshuffled datasets, `DatasetAwareSampler` keeps unshuffled datasets strictly sequential while permuting shuffled datasets each epoch.
+  - When `train.pool_datasets: true` is active, per-dataset `shuffle` overrides are disabled with a warning and fall back to `train.shuffle_datasets`.
 
 ## WebUI & Build Note
 - Rebuilding the Next.js frontend (`npm run build` inside `ui/`) is required to see WebUI changes; running trainings directly from YAML configs immediately uses all Python backend changes.
