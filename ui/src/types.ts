@@ -141,6 +141,8 @@ export interface DatasetConfig {
   loss_type?: string | null;
   lr?: number | null;
   guidance_loss_target?: number | number[] | null;
+  min_denoising_steps?: number | null;
+  max_denoising_steps?: number | null;
 }
 
 export interface EMAConfig {
@@ -199,6 +201,8 @@ export interface TrainConfig {
   validation_config?: ValidationConfig;
   do_guidance_loss?: boolean;
   guidance_loss_target?: number;
+  min_denoising_steps?: number;
+  max_denoising_steps?: number;
 }
 
 export interface QuantizeKwargsConfig {

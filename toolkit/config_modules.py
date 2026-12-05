@@ -1183,6 +1183,40 @@ class DatasetConfig:
                 raise ValueError(f"Dataset guidance_loss_target must be >= 0, got {val}")
             self.guidance_loss_target = val
 
+        raw_min_denoising_steps = kwargs.get('min_denoising_steps', None)
+        if isinstance(raw_min_denoising_steps, str) and raw_min_denoising_steps.strip() == '':
+            raw_min_denoising_steps = None
+        if raw_min_denoising_steps is not None:
+            self.min_denoising_steps: Optional[int] = int(raw_min_denoising_steps)
+            if self.min_denoising_steps < 0:
+                raise ValueError(
+                    f"Dataset min_denoising_steps must be >= 0, got {self.min_denoising_steps}"
+                )
+        else:
+            self.min_denoising_steps: Optional[int] = None
+
+        raw_max_denoising_steps = kwargs.get('max_denoising_steps', None)
+        if isinstance(raw_max_denoising_steps, str) and raw_max_denoising_steps.strip() == '':
+            raw_max_denoising_steps = None
+        if raw_max_denoising_steps is not None:
+            self.max_denoising_steps: Optional[int] = int(raw_max_denoising_steps)
+            if self.max_denoising_steps < 0:
+                raise ValueError(
+                    f"Dataset max_denoising_steps must be >= 0, got {self.max_denoising_steps}"
+                )
+        else:
+            self.max_denoising_steps: Optional[int] = None
+
+        if (
+            self.min_denoising_steps is not None
+            and self.max_denoising_steps is not None
+            and self.min_denoising_steps > self.max_denoising_steps
+        ):
+            raise ValueError(
+                f"Dataset min_denoising_steps ({self.min_denoising_steps}) cannot exceed "
+                f"max_denoising_steps ({self.max_denoising_steps})"
+            )
+
     def has_training_overrides(self) -> bool:
         return any(
             v is not None
@@ -1192,6 +1226,8 @@ class DatasetConfig:
                 self.loss_type,
                 self.lr,
                 self.guidance_loss_target,
+                self.min_denoising_steps,
+                self.max_denoising_steps,
             )
         )
 
@@ -1672,9 +1708,28 @@ def validate_configs(
     if train_config.diff_output_preservation and train_config.blank_prompt_preservation:
         raise ValueError("Cannot use both differential output preservation and blank prompt preservation at the same time. Please set one of them to False.")
 
+    if not train_config.pool_datasets:
+        for idx, dataset in enumerate(dataset_configs):
+            eff_min = (
+                dataset.min_denoising_steps
+                if getattr(dataset, 'min_denoising_steps', None) is not None
+                else train_config.min_denoising_steps
+            )
+            eff_max = (
+                dataset.max_denoising_steps
+                if getattr(dataset, 'max_denoising_steps', None) is not None
+                else train_config.max_denoising_steps
+            )
+            if eff_min > eff_max:
+                raise ValueError(
+                    f"Dataset[{idx}] effective min_denoising_steps ({eff_min}) cannot exceed "
+                    f"max_denoising_steps ({eff_max})."
+                )
+
     if train_config.pool_datasets and any(dataset.has_training_overrides() for dataset in dataset_configs):
         print(
             "WARNING: train.pool_datasets is enabled. Per-dataset overrides "
-            "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target) require pool_datasets to be disabled "
+            "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target, "
+            "min_denoising_steps, max_denoising_steps) require pool_datasets to be disabled "
             "and will be ignored; global train settings will be used instead."
         )

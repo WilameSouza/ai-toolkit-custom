@@ -189,7 +189,8 @@ class BaseSDTrainProcess(BaseTrainProcess):
         ):
             print_acc(
                 "WARNING: train.pool_datasets is enabled. Per-dataset training overrides "
-                "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target) require pool_datasets to be disabled "
+                "(timestep_type, content_or_style, loss_type, lr, guidance_loss_target, "
+                "min_denoising_steps, max_denoising_steps) require pool_datasets to be disabled "
                 "and will be ignored; global train settings will be used instead."
             )
 
@@ -1103,6 +1104,19 @@ class BaseSDTrainProcess(BaseTrainProcess):
             return val > 1.0, val
         return bool(self.train_config.do_guidance_loss), self.train_config.guidance_loss_target
 
+    def get_effective_denoising_steps(
+        self, batch: Optional['DataLoaderBatchDTO'] = None
+    ) -> Tuple[int, int]:
+        ds_config = self.get_batch_dataset_config(batch)
+        min_steps = self.train_config.min_denoising_steps
+        max_steps = self.train_config.max_denoising_steps
+        if ds_config is not None:
+            if getattr(ds_config, 'min_denoising_steps', None) is not None:
+                min_steps = int(ds_config.min_denoising_steps)
+            if getattr(ds_config, 'max_denoising_steps', None) is not None:
+                max_steps = int(ds_config.max_denoising_steps)
+        return min_steps, max_steps
+
     def process_general_training_batch(self, batch: 'DataLoaderBatchDTO'):
         with torch.no_grad():
             with self.timer('prepare_prompt'):
@@ -1218,15 +1232,14 @@ class BaseSDTrainProcess(BaseTrainProcess):
             with self.timer('prepare_scheduler'):
                 
                 batch_size = len(batch.file_items)
-                min_noise_steps = self.train_config.min_denoising_steps
-                max_noise_steps = self.train_config.max_denoising_steps
+                min_noise_steps, max_noise_steps = self.get_effective_denoising_steps(batch)
                 if self.model_config.refiner_name_or_path is not None:
                     # if we are not training the unet, then we are only doing refiner and do not need to double up
                     if self.train_config.train_unet:
-                        max_noise_steps = round(self.train_config.max_denoising_steps * self.model_config.refiner_start_at)
+                        max_noise_steps = round(max_noise_steps * self.model_config.refiner_start_at)
                         do_double = True
                     else:
-                        min_noise_steps = round(self.train_config.max_denoising_steps * self.model_config.refiner_start_at)
+                        min_noise_steps = round(max_noise_steps * self.model_config.refiner_start_at)
                         do_double = False
 
                 num_train_timesteps = self.train_config.num_train_timesteps
@@ -1294,6 +1307,11 @@ class BaseSDTrainProcess(BaseTrainProcess):
             # clip min max indicies
             min_noise_steps = max(min_noise_steps, 0)
             max_noise_steps = min(max_noise_steps, num_train_timesteps - 1)
+            if min_noise_steps > max_noise_steps:
+                raise ValueError(
+                    f"Effective min_denoising_steps ({min_noise_steps}) cannot exceed "
+                    f"max_denoising_steps ({max_noise_steps})"
+                )
             
                     
             with self.timer('prepare_timesteps_indices'):
@@ -1367,12 +1385,15 @@ class BaseSDTrainProcess(BaseTrainProcess):
                             # flowmatch uses indices, so we need to use indices
                             min_idx = min_noise_steps
                             max_idx = max_noise_steps
-                        timestep_indices = torch.randint(
-                            min_idx,
-                            max_idx,
-                            (batch_size,),
-                            device=self.device_torch
-                        )
+                        if min_idx >= max_idx:
+                            timestep_indices = torch.ones((batch_size,), device=self.device_torch) * min_noise_steps
+                        else:
+                            timestep_indices = torch.randint(
+                                min_idx,
+                                max_idx,
+                                (batch_size,),
+                                device=self.device_torch
+                            )
                     timestep_indices = timestep_indices.long()
                 else:
                     raise ValueError(f"Unknown content_or_style {content_or_style}")
@@ -1491,9 +1512,10 @@ class BaseSDTrainProcess(BaseTrainProcess):
             if do_double:
                 if self.model_config.refiner_name_or_path:
                     # apply refiner double up
+                    _, effective_refiner_max_steps = self.get_effective_denoising_steps(batch)
                     refiner_timesteps = torch.randint(
                         max_noise_steps,
-                        self.train_config.max_denoising_steps,
+                        effective_refiner_max_steps,
                         (batch_size,),
                         device=self.device_torch
                     )

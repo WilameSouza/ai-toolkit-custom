@@ -118,7 +118,9 @@ export default function SimpleJob({
           d.content_or_style ||
           d.loss_type ||
           (d.lr !== undefined && d.lr !== null) ||
-          (d.guidance_loss_target !== undefined && d.guidance_loss_target !== null),
+          (d.guidance_loss_target !== undefined && d.guidance_loss_target !== null) ||
+          (d.min_denoising_steps !== undefined && d.min_denoising_steps !== null) ||
+          (d.max_denoising_steps !== undefined && d.max_denoising_steps !== null),
       ),
   );
 
@@ -1517,6 +1519,12 @@ export default function SimpleJob({
                       dataset.guidance_loss_target !== undefined && dataset.guidance_loss_target !== null
                         ? dataset.guidance_loss_target
                         : null,
+                      dataset.min_denoising_steps !== undefined && dataset.min_denoising_steps !== null
+                        ? dataset.min_denoising_steps
+                        : null,
+                      dataset.max_denoising_steps !== undefined && dataset.max_denoising_steps !== null
+                        ? dataset.max_denoising_steps
+                        : null,
                     ].filter(v => v !== undefined && v !== null && v !== '').length;
                     const globalTimestepLabel =
                       timestepTypeOptions.find(o => o.value === jobConfig.config.process[0].train.timestep_type)?.label ||
@@ -1530,6 +1538,8 @@ export default function SimpleJob({
                     const globalGuidanceLabel = jobConfig.config.process[0].train.do_guidance_loss
                       ? `${jobConfig.config.process[0].train.guidance_loss_target ?? 4.0}`
                       : 'Disabled';
+                    const globalMinStepsLabel = jobConfig.config.process[0].train.min_denoising_steps ?? 0;
+                    const globalMaxStepsLabel = jobConfig.config.process[0].train.max_denoising_steps ?? 999;
 
                     return (
                       <Disclosure
@@ -1564,8 +1574,9 @@ export default function SimpleJob({
                                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                                   <span>
                                     Pool Datasets is enabled. Per-dataset Timestep Type, Timestep Bias, Loss Type,
-                                    Learning Rate, and Guidance Loss Target overrides require Pool Datasets to be disabled
-                                    and will be ignored during training (global train settings will be used).
+                                    Learning Rate, Guidance Loss Target, Min Denoising Steps, and Max Denoising Steps
+                                    overrides require Pool Datasets to be disabled and will be ignored during training
+                                    (global train settings will be used).
                                   </span>
                                 </div>
                               )}
@@ -1649,6 +1660,36 @@ export default function SimpleJob({
                                     )
                                   }
                                   placeholder={`Global (${globalGuidanceLabel})`}
+                                  min={0}
+                                  allowEmpty
+                                />
+                                <NumberInput
+                                  label="Min Denoising Steps"
+                                  docKey="datasets.min_denoising_steps"
+                                  value={dataset.min_denoising_steps ?? null}
+                                  disabled={isPoolDatasetsEnabled}
+                                  onChange={value =>
+                                    setJobConfig(
+                                      value == null ? undefined : Math.trunc(value),
+                                      `config.process[0].datasets[${i}].min_denoising_steps`,
+                                    )
+                                  }
+                                  placeholder={`Global (${globalMinStepsLabel})`}
+                                  min={0}
+                                  allowEmpty
+                                />
+                                <NumberInput
+                                  label="Max Denoising Steps"
+                                  docKey="datasets.max_denoising_steps"
+                                  value={dataset.max_denoising_steps ?? null}
+                                  disabled={isPoolDatasetsEnabled}
+                                  onChange={value =>
+                                    setJobConfig(
+                                      value == null ? undefined : Math.trunc(value),
+                                      `config.process[0].datasets[${i}].max_denoising_steps`,
+                                    )
+                                  }
+                                  placeholder={`Global (${globalMaxStepsLabel})`}
                                   min={0}
                                   allowEmpty
                                 />

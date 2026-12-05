@@ -311,9 +311,10 @@ const docs: { [key: string]: ConfigDoc } = {
         the same batch size.
         <br />
         <br />
-        <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, Learning Rate, and
-        Guidance Loss Target) require Pool Datasets to be disabled. When Pool Datasets is enabled, per-dataset training
-        overrides are ignored and the global training settings are used instead.
+        <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, Learning Rate,
+        Guidance Loss Target, Min Denoising Steps, and Max Denoising Steps) require Pool Datasets to be disabled. When
+        Pool Datasets is enabled, per-dataset training overrides are ignored and the global training settings are used
+        instead.
       </>
     ),
   },
@@ -494,6 +495,26 @@ const docs: { [key: string]: ConfigDoc } = {
         for this dataset; set <strong>above 1.0</strong> (e.g. 3.0 or 4.0) to activate contrastive guidance loss on this
         dataset even when global Contrastive Guidance Loss is off. High Loss Threshold automatically adapts per
         micro-batch when guidance is active. Requires <strong>Pool Datasets</strong> to be disabled.
+      </>
+    ),
+  },
+  'datasets.min_denoising_steps': {
+    title: 'Dataset Min Denoising Steps',
+    description: (
+      <>
+        Minimum scheduler step index sampled for batches from this dataset (default global is <code>0</code>, which
+        corresponds to maximum noise / timestep <code>~1000</code>). Leave blank to inherit the global setting. Requires{' '}
+        <strong>Pool Datasets</strong> to be disabled.
+      </>
+    ),
+  },
+  'datasets.max_denoising_steps': {
+    title: 'Dataset Max Denoising Steps',
+    description: (
+      <>
+        Maximum scheduler step index sampled for batches from this dataset (default global is <code>999</code>, which
+        corresponds to minimum noise / timestep <code>~1</code>). Leave blank to inherit the global setting. Requires{' '}
+        <strong>Pool Datasets</strong> to be disabled.
       </>
     ),
   },
