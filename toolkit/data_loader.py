@@ -420,6 +420,27 @@ class DatasetAwareSampler(Sampler[int]):
         return len(self.concat_dataset)
 
 
+class EgalitarianSampler(Sampler[int]):
+    """Iterates datasets in fixed config order round-robin, wrapping shorter datasets sequentially to match the largest."""
+
+    def __init__(self, concat_dataset: ConcatDataset):
+        self.concat_dataset = concat_dataset
+        self.lengths = [len(ds) for ds in concat_dataset.datasets]
+        self.starts = [0] + list(concat_dataset.cumulative_sizes[:-1])
+        self.max_len = max(self.lengths) if self.lengths else 0
+
+    def __iter__(self):
+        indices: List[int] = []
+        for r in range(self.max_len):
+            for start, length in zip(self.starts, self.lengths):
+                if length > 0:
+                    indices.append(start + (r % length))
+        return iter(indices)
+
+    def __len__(self) -> int:
+        return self.max_len * sum(1 for length in self.lengths if length > 0)
+
+
 class AiToolkitDataset(LatentCachingMixin, ControlCachingMixin, CLIPCachingMixin, TextEmbeddingCachingMixin, BucketsMixin, CaptionMixin, Dataset):
 
     def __init__(
@@ -850,9 +871,13 @@ def get_dataloader_from_datasets(
         sd: 'StableDiffusion' = None,
         pool_datasets: bool = False,
         shuffle: bool = True,
+        egalitarian_epoch: bool = False,
 ) -> DataLoader:
     if dataset_options is None or len(dataset_options) == 0:
         return None
+
+    if egalitarian_epoch and pool_datasets:
+        raise ValueError("egalitarian_epoch cannot be used together with pool_datasets.")
 
     datasets = []
     has_buckets = False
@@ -899,7 +924,9 @@ def get_dataloader_from_datasets(
         for config in dataset_config_list:
             # dataset level batch_size overrides the train config batch_size when set
             dataset_batch_size = config.batch_size if config.batch_size is not None else batch_size
-            if pool_datasets:
+            if egalitarian_epoch:
+                effective_shuffle = False
+            elif pool_datasets:
                 effective_shuffle = default_shuffle
             else:
                 effective_shuffle = default_shuffle if getattr(config, 'shuffle', None) is None else bool(config.shuffle)
@@ -912,15 +939,24 @@ def get_dataloader_from_datasets(
 
     concatenated_dataset = ConcatDataset(datasets)
 
-    dataset_shuffle_flags = [getattr(ds, 'shuffle', True) for ds in datasets]
-    if all(dataset_shuffle_flags):
-        loader_shuffle_kwargs = {'shuffle': True}
-    elif not any(dataset_shuffle_flags):
-        print_acc("Dataset shuffling disabled: using natural filename order and sequential batches")
-        loader_shuffle_kwargs = {'shuffle': False}
+    if egalitarian_epoch:
+        sampler = EgalitarianSampler(concatenated_dataset)
+        print_acc(
+            f"Egalitarian epoch enabled across {len(datasets)} training dataset(s): "
+            f"round-robin sequential order, max dataset length={sampler.max_len}, "
+            f"epoch length={len(sampler)}"
+        )
+        loader_shuffle_kwargs = {'sampler': sampler}
     else:
-        print_acc("Dataset shuffling disabled on selected datasets: preserving sequential order for unshuffled datasets")
-        loader_shuffle_kwargs = {'sampler': DatasetAwareSampler(concatenated_dataset, dataset_shuffle_flags)}
+        dataset_shuffle_flags = [getattr(ds, 'shuffle', True) for ds in datasets]
+        if all(dataset_shuffle_flags):
+            loader_shuffle_kwargs = {'shuffle': True}
+        elif not any(dataset_shuffle_flags):
+            print_acc("Dataset shuffling disabled: using natural filename order and sequential batches")
+            loader_shuffle_kwargs = {'shuffle': False}
+        else:
+            print_acc("Dataset shuffling disabled on selected datasets: preserving sequential order for unshuffled datasets")
+            loader_shuffle_kwargs = {'sampler': DatasetAwareSampler(concatenated_dataset, dataset_shuffle_flags)}
 
     # todo build scheduler that can get buckets from all datasets that match
     # todo and evenly distribute reg images

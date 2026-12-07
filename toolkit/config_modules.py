@@ -590,6 +590,20 @@ class TrainConfig:
                 )
         else:
             self.shuffle_datasets: bool = bool(raw_shuffle_datasets)
+        # repeat shorter training datasets sequentially in round-robin to match the largest training dataset
+        raw_egalitarian_epoch = kwargs.get('egalitarian_epoch', False)
+        if isinstance(raw_egalitarian_epoch, str):
+            norm_egal = raw_egalitarian_epoch.strip().lower()
+            if norm_egal in ('true', '1', 'yes'):
+                self.egalitarian_epoch: bool = True
+            elif norm_egal in ('false', '0', 'no', ''):
+                self.egalitarian_epoch = False
+            else:
+                raise ValueError(
+                    f"Invalid train egalitarian_epoch value '{raw_egalitarian_epoch}'. Must be true or false."
+                )
+        else:
+            self.egalitarian_epoch: bool = bool(raw_egalitarian_epoch)
         # for swapping which parameters are trained during training
         self.do_paramiter_swapping = kwargs.get('do_paramiter_swapping', False)
         # 0.1 is 10% of the parameters active at a time lower is less vram, higher is more
@@ -1757,6 +1771,12 @@ def validate_configs(
                     f"Dataset[{idx}] effective min_denoising_steps ({eff_min}) cannot exceed "
                     f"max_denoising_steps ({eff_max})."
                 )
+
+    if train_config.egalitarian_epoch and train_config.pool_datasets:
+        raise ValueError(
+            "Cannot use both egalitarian_epoch and pool_datasets at the same time. "
+            "Please set one of them to False."
+        )
 
     if train_config.pool_datasets and any(dataset.has_training_overrides() for dataset in dataset_configs):
         print(

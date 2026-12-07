@@ -111,6 +111,7 @@ export default function SimpleJob({
   ];
 
   const isPoolDatasetsEnabled = Boolean(jobConfig.config.process[0].train.pool_datasets);
+  const isEgalitarianEpochEnabled = Boolean(jobConfig.config.process[0].train.egalitarian_epoch);
   const hasAnyDatasetOverrides = jobConfig.config.process[0].datasets.some(
     d =>
       Boolean(
@@ -1202,6 +1203,7 @@ export default function SimpleJob({
                     docKey={'train.pool_datasets'}
                     className="pt-1"
                     checked={jobConfig.config.process[0].train.pool_datasets || false}
+                    disabled={isEgalitarianEpochEnabled}
                     onChange={value => {
                       setJobConfig(value ? true : undefined, 'config.process[0].train.pool_datasets');
                     }}
@@ -1226,6 +1228,27 @@ export default function SimpleJob({
                       setJobConfig(value ? undefined : false, 'config.process[0].train.shuffle_datasets');
                     }}
                   />
+                </div>
+                <div>
+                  <Checkbox
+                    label="Egalitarian Epoch"
+                    docKey={'train.egalitarian_epoch'}
+                    className="pt-1"
+                    checked={isEgalitarianEpochEnabled}
+                    disabled={isPoolDatasetsEnabled}
+                    onChange={value => {
+                      setJobConfig(value ? true : undefined, 'config.process[0].train.egalitarian_epoch');
+                    }}
+                  />
+                  {isEgalitarianEpochEnabled && (
+                    <div className="mt-2 flex items-start gap-2 rounded border border-amber-700/70 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-300">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                      <span>
+                        Pool Datasets is disabled. Training datasets run in fixed sequential round-robin order
+                        (regularization datasets retain their own shuffle settings).
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </Card>

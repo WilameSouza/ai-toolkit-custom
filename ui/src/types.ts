@@ -205,6 +205,7 @@ export interface TrainConfig {
   min_denoising_steps?: number;
   max_denoising_steps?: number;
   shuffle_datasets?: boolean;
+  egalitarian_epoch?: boolean;
 }
 
 export interface QuantizeKwargsConfig {

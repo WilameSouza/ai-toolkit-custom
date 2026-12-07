@@ -312,9 +312,9 @@ const docs: { [key: string]: ConfigDoc } = {
         <br />
         <br />
         <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, Learning Rate,
-        Guidance Loss Target, Min Denoising Steps, Max Denoising Steps, and Shuffle Dataset) require Pool Datasets to
-        be disabled. When Pool Datasets is enabled, per-dataset training overrides are ignored and the global training
-        settings are used instead.
+        Guidance Loss Target, Min Denoising Steps, Max Denoising Steps, and Shuffle Dataset) and{' '}
+        <strong>Egalitarian Epoch</strong> require Pool Datasets to be disabled. When Pool Datasets is enabled,
+        per-dataset training overrides are ignored and the global training settings are used instead.
       </>
     ),
   },
@@ -328,6 +328,23 @@ const docs: { [key: string]: ConfigDoc } = {
         Uncheck to disable dataset shuffling globally (for both training and regularization datasets unless overridden per
         dataset): folder datasets are sorted in natural filename order, bucket item order is preserved, and batches run
         sequentially in deterministic order.
+      </>
+    ),
+  },
+  'train.egalitarian_epoch': {
+    title: 'Egalitarian Epoch',
+    description: (
+      <>
+        Off by default. Balances non-regularization training datasets by interleaving one batch from each dataset in
+        fixed YAML/UI order (<code>DS1 → DS2 → ... → DSn</code>).
+        <br />
+        <br />
+        Shorter datasets wrap sequentially in fixed natural filename order until the largest training dataset finishes a
+        full pass, without duplicating files on disk.
+        <br />
+        <br />
+        <strong>Notes:</strong> Applies only to training datasets (regularization datasets keep their normal alternating
+        steps and shuffle settings) and cannot be used together with <strong>Pool Datasets</strong>.
       </>
     ),
   },
