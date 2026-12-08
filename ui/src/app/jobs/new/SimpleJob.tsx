@@ -1272,6 +1272,17 @@ export default function SimpleJob({
                     </div>
                   )}
                 </div>
+                <div>
+                  <Checkbox
+                    label="Guidance Loss Control in Uncond"
+                    docKey={'train.guidance_loss_uncond_with_control'}
+                    className="pt-1"
+                    checked={jobConfig.config.process[0].train.guidance_loss_uncond_with_control || false}
+                    onChange={value => {
+                      setJobConfig(value ? true : undefined, 'config.process[0].train.guidance_loss_uncond_with_control');
+                    }}
+                  />
+                </div>
               </div>
             </Card>
           )}

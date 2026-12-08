@@ -160,6 +160,13 @@ class BaseSDTrainProcess(BaseTrainProcess):
             for raw_dataset in raw_datasets:
                 raw_dataset['diff_output_preservation'] = True
                 raw_dataset['diff_output_preservation_class'] = self.train_config.diff_output_preservation_class
+
+        # pass guidance_loss_uncond_with_control settings so dataset caching / loading
+        # can pre-cache unconditional embeds with each item's control conditioning
+        if self.train_config.guidance_loss_uncond_with_control and raw_datasets is not None:
+            for raw_dataset in raw_datasets:
+                raw_dataset['cache_uncond_control_embeds'] = True
+                raw_dataset['unconditional_prompt'] = self.train_config.unconditional_prompt
         
         if raw_datasets is not None and len(raw_datasets) > 0:
             for raw_dataset in raw_datasets:

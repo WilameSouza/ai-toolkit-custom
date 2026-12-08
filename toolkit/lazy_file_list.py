@@ -231,6 +231,12 @@ class LazyFileList:
             item.get_dopsd_text_embedding_path()
             if cfg.caption_dropout_rate > 0:
                 item.get_dopsd_blank_text_embedding_path()
+        if (
+            getattr(cfg, 'cache_uncond_control_embeds', False)
+            and getattr(item, 'encode_control_in_text_embeddings', False)
+            and (item.control_path is not None or getattr(item, 'control_video_paths', None))
+        ):
+            item.get_uncond_control_text_embedding_path()
 
     def get_rid(self, pos: int) -> int:
         return int(self.order[pos])

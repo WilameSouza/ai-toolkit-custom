@@ -650,6 +650,19 @@ class TrainConfig:
         # sigma. Needed for guidance-distilled models with no guidance embedding.
         self.guidance_loss_schedule: str = kwargs.get('guidance_loss_schedule', 'constant')
         self.unconditional_prompt: str = kwargs.get('unconditional_prompt', '')
+        raw_gl_uncond_with_ctrl = kwargs.get('guidance_loss_uncond_with_control', False)
+        if isinstance(raw_gl_uncond_with_ctrl, str):
+            norm_gl_ctrl = raw_gl_uncond_with_ctrl.strip().lower()
+            if norm_gl_ctrl in ('true', '1', 'yes'):
+                self.guidance_loss_uncond_with_control: bool = True
+            elif norm_gl_ctrl in ('false', '0', 'no', ''):
+                self.guidance_loss_uncond_with_control = False
+            else:
+                raise ValueError(
+                    f"Invalid train guidance_loss_uncond_with_control value '{raw_gl_uncond_with_ctrl}'. Must be true or false."
+                )
+        else:
+            self.guidance_loss_uncond_with_control: bool = bool(raw_gl_uncond_with_ctrl)
         if isinstance(self.guidance_loss_target, tuple):
             self.guidance_loss_target = list(self.guidance_loss_target)
 
@@ -1275,6 +1288,9 @@ class DatasetConfig:
                     f"Invalid dataset shuffle value '{raw_shuffle}'. Must be true, false, or null."
                 )
         self.shuffle: Optional[bool] = bool(raw_shuffle) if raw_shuffle is not None else None
+        # internal flags propagated from TrainConfig when guidance_loss_uncond_with_control is enabled
+        self.cache_uncond_control_embeds: bool = bool(kwargs.get('cache_uncond_control_embeds', False))
+        self.unconditional_prompt: str = str(kwargs.get('unconditional_prompt', '') or '')
 
     def has_training_overrides(self) -> bool:
         return any(

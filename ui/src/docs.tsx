@@ -458,6 +458,22 @@ const docs: { [key: string]: ConfigDoc } = {
     title: 'Guidance Loss Target',
     description: <>For contrastive guidance loss, this is the target CGF to amplify predictions to.</>,
   },
+  'train.guidance_loss_uncond_with_control': {
+    title: 'Guidance Loss Control in Uncond',
+    description: (
+      <>
+        Off by default. On architectures that encode reference/control images inside text embeddings (such as{' '}
+        <strong>Qwen-Image 2.1</strong>, <strong>Qwen-Image Edit</strong>, <strong>Fibo 2</strong>,{' '}
+        <strong>Krea 2</strong>, and <strong>MossImage</strong>), enabling this passes each edit batch&apos;s control
+        images into the unconditional pass of Contrastive Guidance Loss instead of using blind empty-prompt embeddings.
+        <br />
+        <br />
+        This prevents <code>target - unconditional_target</code> from subtracting an unconditioned T2I prediction and
+        over-exposing/burning image-editing outputs at higher guidance targets. Fully supports{' '}
+        <strong>Cache Text Embeddings</strong> on disk and automatically leaves non-control (T2I) batches untouched.
+      </>
+    ),
+  },
   'datasets.caption_dropout_rate': {
     title: 'Caption Dropout Rate',
     description: (

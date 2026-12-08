@@ -40,7 +40,7 @@ from toolkit.train_tools import precondition_model_outputs_flow_match
 from toolkit.models.diffusion_feature_extraction import DiffusionFeatureExtractor, load_dfe
 from toolkit.util.losses import wavelet_loss, stepped_loss, band_loss
 import torch.nn.functional as F
-from toolkit.unloader import unload_text_encoder
+from toolkit.unloader import unload_text_encoder, FakeTextEncoder
 from PIL import Image
 from torchvision.transforms import functional as TF
 from toolkit.basic import flush
@@ -143,6 +143,108 @@ class SDTrainer(BaseSDTrainProcess):
         if self.sd.has_multiple_control_images:
             control_image = [control_image]
         return control_image
+
+    def _is_text_encoder_unloaded(self) -> bool:
+        te = getattr(self.sd, 'text_encoder', None)
+        if te is None:
+            pipe = getattr(self.sd, 'pipeline', None)
+            if pipe is None:
+                return True
+            te = getattr(pipe, 'text_encoder', None)
+            if te is None:
+                return True
+        if isinstance(te, list):
+            return any(t is None or isinstance(t, FakeTextEncoder) for t in te)
+        return isinstance(te, FakeTextEncoder)
+
+    def get_guidance_loss_unconditional_embeds(
+        self,
+        batch: 'DataLoaderBatchDTO',
+        batch_size: int,
+        dtype: torch.dtype,
+    ):
+        encode_ctrl_in_te = getattr(self.sd, 'encode_control_in_text_embeddings', False)
+        if self.train_config.guidance_loss_uncond_with_control and encode_ctrl_in_te:
+            if getattr(batch, 'uncond_control_prompt_embeds', None) is not None:
+                return batch.uncond_control_prompt_embeds.clone().detach().to(self.device_torch, dtype=dtype)
+
+            file_items = getattr(batch, 'file_items', None) or []
+            if len(file_items) > 0 and any(
+                getattr(x, 'uncond_control_prompt_embeds', None) is not None for x in file_items
+            ):
+                padding_side = file_items[0].te_padding_side
+                embeds_list = [
+                    x.uncond_control_prompt_embeds.clone().detach().to(self.device_torch, dtype=dtype)
+                    if getattr(x, 'uncond_control_prompt_embeds', None) is not None
+                    else self.unconditional_embeds
+                    for x in file_items
+                ]
+                return concat_prompt_embeds(embeds_list, padding_side=padding_side)
+
+            has_control_tensor = getattr(batch, 'control_tensor', None) is not None
+            control_tensor_list = getattr(batch, 'control_tensor_list', None)
+            has_control_tensor_list = bool(control_tensor_list and any(c for c in control_tensor_list))
+            control_video_paths_list = getattr(batch, 'control_video_paths_list', None)
+            has_control_videos = bool(control_video_paths_list and any(v for v in control_video_paths_list))
+
+            if has_control_tensor or has_control_tensor_list or has_control_videos:
+                if self._is_text_encoder_unloaded():
+                    raise RuntimeError(
+                        "guidance_loss_uncond_with_control is enabled, but this batch has control "
+                        "conditioning without cached uncond_control_prompt_embeds and the text encoder "
+                        "has been unloaded. Enable cache_text_embeddings (and remove stale TE cache if "
+                        "needed) or disable unload_text_encoder."
+                    )
+
+                prompt_kwargs = {}
+                if has_control_tensor_list:
+                    control_images = control_tensor_list
+                    if has_control_videos:
+                        control_images = [
+                            list(imgs) + list(vids or [])
+                            for imgs, vids in zip(control_tensor_list, control_video_paths_list)
+                        ]
+                        self.sd._ref_video_dataset_config = batch.dataset_config
+                    prompt_kwargs['control_images'] = control_images
+                elif has_control_tensor:
+                    ctrl = batch.control_tensor.to(self.sd.device_torch, dtype=self.sd.torch_dtype)
+                    if has_control_videos:
+                        control_images = [
+                            [ctrl[i]] + list(vids or [])
+                            for i, vids in enumerate(control_video_paths_list)
+                        ]
+                        self.sd._ref_video_dataset_config = batch.dataset_config
+                        prompt_kwargs['control_images'] = control_images
+                    else:
+                        prompt_kwargs['control_images'] = ctrl
+                elif has_control_videos:
+                    self.sd._ref_video_dataset_config = batch.dataset_config
+                    prompt_kwargs['control_images'] = control_video_paths_list
+
+                prompt_kwargs['target_size'] = self.get_batch_target_size(batch)
+                uncond_prompt = self.train_config.unconditional_prompt
+                try:
+                    if not self.train_config.train_text_encoder:
+                        te = getattr(self.sd, 'text_encoder', None)
+                        if isinstance(te, list):
+                            for t in te:
+                                if t is not None and hasattr(t, 'eval'):
+                                    t.eval()
+                        elif te is not None and hasattr(te, 'eval'):
+                            te.eval()
+                    uncond_embeds = self.sd.encode_prompt(
+                        [uncond_prompt] * batch_size,
+                        long_prompts=self.do_long_prompts,
+                        **prompt_kwargs,
+                    ).to(self.device_torch, dtype=dtype).detach()
+                finally:
+                    if self.train_config.unload_text_encoder and not self.is_caching_text_embeddings:
+                        self.sd.text_encoder_to('cpu')
+                return uncond_embeds
+
+        return concat_prompt_embeds(
+            [self.unconditional_embeds] * batch_size,
+        )
 
     def encode_static_prompt(self, prompt, **kwargs):
         # static embeds (blank/trigger/uncond/DOP class) are always plain text.
@@ -783,9 +885,10 @@ class SDTrainer(BaseSDTrainProcess):
         guidance_scale_mean_for_threshold: Optional[float] = None
         if guidance_active:
             with torch.no_grad():
-                # we make cached blank prompt embeds that match the batch size
-                unconditional_embeds = concat_prompt_embeds(
-                    [self.unconditional_embeds] * noisy_latents.shape[0],
+                unconditional_embeds = self.get_guidance_loss_unconditional_embeds(
+                    batch=batch,
+                    batch_size=noisy_latents.shape[0],
+                    dtype=get_torch_dtype(self.train_config.dtype),
                 )
                 unconditional_target = self.predict_noise(
                     noisy_latents=noisy_latents,

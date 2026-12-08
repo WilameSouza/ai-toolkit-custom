@@ -202,6 +202,7 @@ export interface TrainConfig {
   validation_config?: ValidationConfig;
   do_guidance_loss?: boolean;
   guidance_loss_target?: number;
+  guidance_loss_uncond_with_control?: boolean;
   min_denoising_steps?: number;
   max_denoising_steps?: number;
   shuffle_datasets?: boolean;

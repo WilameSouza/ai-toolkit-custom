@@ -345,6 +345,8 @@ class DataLoaderBatchDTO:
             self.dop_prompt_embeds: Union[PromptEmbeds, None] = None
             # D-OPSD teacher embeds (trigger word replaced with the self-reference token)
             self.dopsd_prompt_embeds: Union[PromptEmbeds, None] = None
+            # unconditional embeds encoded with control conditioning for guidance loss
+            self.uncond_control_prompt_embeds: Union[PromptEmbeds, None] = None
             # if self.file_items[0].control_tensor is not None:
             # if any have a control tensor, we concatenate them
             if any([x.control_tensor is not None for x in self.file_items]):
@@ -555,6 +557,13 @@ class DataLoaderBatchDTO:
 
                 self.dopsd_prompt_embeds = concat_prompt_embeds(dopsd_prompt_embeds_list, padding_side=padding_side)
 
+            if all([getattr(x, 'uncond_control_prompt_embeds', None) is not None for x in self.file_items]):
+                uncond_control_prompt_embeds_list = [x.uncond_control_prompt_embeds for x in self.file_items]
+                padding_side = self.file_items[0].te_padding_side
+                self.uncond_control_prompt_embeds = concat_prompt_embeds(
+                    uncond_control_prompt_embeds_list, padding_side=padding_side
+                )
+
             if any([x.audio_tensor is not None for x in self.file_items]):
                 # find one to use as a base
                 base_audio_tensor = None
@@ -640,6 +649,7 @@ class DataLoaderBatchDTO:
         del self.audio_tensor
         del self.audio_data
         del self.first_frame_latents
+        self.uncond_control_prompt_embeds = None
         for file_item in self.file_items:
             file_item.cleanup()
 

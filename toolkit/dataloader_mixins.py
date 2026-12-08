@@ -2346,13 +2346,22 @@ class TextEmbeddingFileItemDTOMixin:
         self.dopsd_prompt_embeds: Union[PromptEmbeds, None] = None
         self._dopsd_text_embedding_path: Union[str, None] = None
         self._dopsd_blank_text_embedding_path: Union[str, None] = None
+        # unconditional embeds encoded WITH control conditioning for guidance loss
+        self.uncond_control_prompt_embeds: Union[PromptEmbeds, None] = None
+        self._uncond_control_text_embedding_path: Union[str, None] = None
         self._loaded_text_embedding_path: Union[str, None] = None
         self._caption_was_dropped = False
         self.is_text_embedding_cached = False
         self.text_embedding_load_device = 'cpu'
         self.text_embedding_version = 1
 
-    def get_text_embedding_info_dict(self: 'FileItemDTO', caption_override=None, text_only=False, dopsd_self_ref=False):
+    def get_text_embedding_info_dict(
+        self: 'FileItemDTO',
+        caption_override=None,
+        text_only=False,
+        dopsd_self_ref=False,
+        uncond_control=False,
+    ):
         # make sure the caption is loaded here
         # TODO: we need a way to cache all the other features like trigger words, DOP, etc. For now, we need to throw an error if not compatible.
         if self.caption is None:
@@ -2370,6 +2379,9 @@ class TextEmbeddingFileItemDTOMixin:
         # out of their cache key
         if text_only:
             return item
+        if uncond_control:
+            # distinguish guidance-loss unconditional embeds with control from regular captions
+            item["uncond_control"] = True
         # if we have a control image, cache the path
         if self.encode_control_in_text_embeddings and self.control_path is not None:
             item["control_path"] = self.control_path
@@ -2391,11 +2403,22 @@ class TextEmbeddingFileItemDTOMixin:
             item["first_frame_in_te"] = True
         return item
 
-    def _build_text_embedding_path(self: 'FileItemDTO', caption_override=None, text_only=False, dopsd_self_ref=False):
+    def _build_text_embedding_path(
+        self: 'FileItemDTO',
+        caption_override=None,
+        text_only=False,
+        dopsd_self_ref=False,
+        uncond_control=False,
+    ):
         # we store text embeddings in a folder in same path as image called _text_embedding_cache
         img_dir = os.path.dirname(self.path)
         te_dir = os.path.join(img_dir, '_t_e_cache')
-        hash_dict = self.get_text_embedding_info_dict(caption_override=caption_override, text_only=text_only, dopsd_self_ref=dopsd_self_ref)
+        hash_dict = self.get_text_embedding_info_dict(
+            caption_override=caption_override,
+            text_only=text_only,
+            dopsd_self_ref=dopsd_self_ref,
+            uncond_control=uncond_control,
+        )
         filename_no_ext = os.path.splitext(os.path.basename(self.path))[0]
         # get base64 hash of md5 checksum of hash_dict
         hash_input = json.dumps(hash_dict, sort_keys=True).encode('utf-8')
@@ -2499,6 +2522,16 @@ class TextEmbeddingFileItemDTOMixin:
 
         return self._blank_text_embedding_path
 
+    def get_uncond_control_text_embedding_path(self: 'FileItemDTO', recalculate=False):
+        if self._uncond_control_text_embedding_path is not None and not recalculate:
+            return self._uncond_control_text_embedding_path
+        uncond_prompt = getattr(self.dataset_config, 'unconditional_prompt', '') or ''
+        self._uncond_control_text_embedding_path = self._build_text_embedding_path(
+            caption_override=uncond_prompt,
+            uncond_control=True,
+        )
+        return self._uncond_control_text_embedding_path
+
     def cleanup_text_embedding(self):
         if self.prompt_embeds is not None:
             # we are caching on disk, don't save in memory
@@ -2507,6 +2540,8 @@ class TextEmbeddingFileItemDTOMixin:
             self.dop_prompt_embeds = None
         if self.dopsd_prompt_embeds is not None:
             self.dopsd_prompt_embeds = None
+        if self.uncond_control_prompt_embeds is not None:
+            self.uncond_control_prompt_embeds = None
 
     def load_prompt_embedding(self, device=None):
         if not self.is_text_embedding_cached:
@@ -2542,6 +2577,14 @@ class TextEmbeddingFileItemDTOMixin:
             else:
                 dopsd_path = self.get_dopsd_text_embedding_path()
             self.dopsd_prompt_embeds = PromptEmbeds.load(dopsd_path)
+        if (
+            getattr(self.dataset_config, 'cache_uncond_control_embeds', False)
+            and getattr(self, 'encode_control_in_text_embeddings', False)
+            and (self.control_path is not None or getattr(self, 'control_video_paths', None))
+            and self.uncond_control_prompt_embeds is None
+        ):
+            uncond_ctrl_path = self.get_uncond_control_text_embedding_path()
+            self.uncond_control_prompt_embeds = PromptEmbeds.load(uncond_ctrl_path)
 
 class TextEmbeddingCachingMixin:
     def __init__(self: 'AiToolkitDataset', **kwargs):
@@ -2617,6 +2660,16 @@ class TextEmbeddingCachingMixin:
                         if dop_blank_path not in [t[0] for t in encode_targets] + [text_embedding_path]:
                             encode_targets.append((dop_blank_path, file_item.get_dop_dropout_caption()))
                             dropout_target_paths.add(dop_blank_path)
+                control_video_paths_item = getattr(file_item, 'control_video_paths', None) or []
+                if (
+                    getattr(item_config, 'cache_uncond_control_embeds', False)
+                    and getattr(self.sd, 'encode_control_in_text_embeddings', False)
+                    and (file_item.control_path is not None or len(control_video_paths_item) > 0)
+                ):
+                    uncond_ctrl_path = file_item.get_uncond_control_text_embedding_path(recalculate=True)
+                    if uncond_ctrl_path not in [t[0] for t in encode_targets]:
+                        uncond_prompt = getattr(item_config, 'unconditional_prompt', '') or ''
+                        encode_targets.append((uncond_ctrl_path, uncond_prompt))
                 # only process if not saved to disk
                 encode_targets = [t for t in encode_targets if not os.path.exists(t[0])]
                 if len(encode_targets) > 0:
