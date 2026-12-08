@@ -2355,7 +2355,7 @@ class BaseSDTrainProcess(BaseTrainProcess):
                 self.datasets_reg, self.train_config.batch_size, self.sd,
                 pool_datasets=self.train_config.pool_datasets,
                 shuffle=self.train_config.shuffle_datasets,
-                egalitarian_epoch=False,
+                egalitarian_epoch=self.train_config.egalitarian_epoch_reg,
             )
 
         # a fresh text-embedding cache leaves the text encoder on the gpu (the

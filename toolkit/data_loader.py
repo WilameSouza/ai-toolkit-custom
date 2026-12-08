@@ -941,8 +941,10 @@ def get_dataloader_from_datasets(
 
     if egalitarian_epoch:
         sampler = EgalitarianSampler(concatenated_dataset)
+        is_reg_group = len(dataset_config_list) > 0 and all(getattr(c, 'is_reg', False) for c in dataset_config_list)
+        dataset_kind = "regularization" if is_reg_group else "training"
         print_acc(
-            f"Egalitarian epoch enabled across {len(datasets)} training dataset(s): "
+            f"Egalitarian epoch enabled across {len(datasets)} {dataset_kind} dataset(s): "
             f"round-robin sequential order, max dataset length={sampler.max_len}, "
             f"epoch length={len(sampler)}"
         )

@@ -604,6 +604,20 @@ class TrainConfig:
                 )
         else:
             self.egalitarian_epoch: bool = bool(raw_egalitarian_epoch)
+        # repeat shorter regularization datasets sequentially in round-robin to match the largest reg dataset
+        raw_egalitarian_epoch_reg = kwargs.get('egalitarian_epoch_reg', False)
+        if isinstance(raw_egalitarian_epoch_reg, str):
+            norm_egal_reg = raw_egalitarian_epoch_reg.strip().lower()
+            if norm_egal_reg in ('true', '1', 'yes'):
+                self.egalitarian_epoch_reg: bool = True
+            elif norm_egal_reg in ('false', '0', 'no', ''):
+                self.egalitarian_epoch_reg = False
+            else:
+                raise ValueError(
+                    f"Invalid train egalitarian_epoch_reg value '{raw_egalitarian_epoch_reg}'. Must be true or false."
+                )
+        else:
+            self.egalitarian_epoch_reg: bool = bool(raw_egalitarian_epoch_reg)
         # for swapping which parameters are trained during training
         self.do_paramiter_swapping = kwargs.get('do_paramiter_swapping', False)
         # 0.1 is 10% of the parameters active at a time lower is less vram, higher is more
@@ -1775,6 +1789,12 @@ def validate_configs(
     if train_config.egalitarian_epoch and train_config.pool_datasets:
         raise ValueError(
             "Cannot use both egalitarian_epoch and pool_datasets at the same time. "
+            "Please set one of them to False."
+        )
+
+    if train_config.egalitarian_epoch_reg and train_config.pool_datasets:
+        raise ValueError(
+            "Cannot use both egalitarian_epoch_reg and pool_datasets at the same time. "
             "Please set one of them to False."
         )
 

@@ -312,9 +312,10 @@ const docs: { [key: string]: ConfigDoc } = {
         <br />
         <br />
         <strong>Note:</strong> Per-dataset training overrides (Timestep Type, Timestep Bias, Loss Type, Learning Rate,
-        Guidance Loss Target, Min Denoising Steps, Max Denoising Steps, and Shuffle Dataset) and{' '}
-        <strong>Egalitarian Epoch</strong> require Pool Datasets to be disabled. When Pool Datasets is enabled,
-        per-dataset training overrides are ignored and the global training settings are used instead.
+        Guidance Loss Target, Min Denoising Steps, Max Denoising Steps, and Shuffle Dataset),{' '}
+        <strong>Egalitarian Epoch</strong>, and <strong>Egalitarian Epoch (Reg)</strong> require Pool Datasets to be
+        disabled. When Pool Datasets is enabled, per-dataset training overrides are ignored and the global training
+        settings are used instead.
       </>
     ),
   },
@@ -343,8 +344,25 @@ const docs: { [key: string]: ConfigDoc } = {
         full pass, without duplicating files on disk.
         <br />
         <br />
-        <strong>Notes:</strong> Applies only to training datasets (regularization datasets keep their normal alternating
-        steps and shuffle settings) and cannot be used together with <strong>Pool Datasets</strong>.
+        <strong>Notes:</strong> Applies only to training datasets (regularization datasets keep their own settings or
+        use <strong>Egalitarian Epoch (Reg)</strong>) and cannot be used together with <strong>Pool Datasets</strong>.
+      </>
+    ),
+  },
+  'train.egalitarian_epoch_reg': {
+    title: 'Egalitarian Epoch (Reg)',
+    description: (
+      <>
+        Off by default. Balances regularization datasets (<code>is_reg: true</code>) by interleaving one batch from each
+        reg dataset in fixed YAML/UI order (<code>REG1 → REG2 → ... → REGn</code>).
+        <br />
+        <br />
+        Shorter regularization datasets wrap sequentially in fixed natural filename order until the largest reg dataset
+        finishes a full pass, without duplicating files on disk.
+        <br />
+        <br />
+        <strong>Notes:</strong> Applies only to regularization datasets (training datasets retain their own settings)
+        and cannot be used together with <strong>Pool Datasets</strong>.
       </>
     ),
   },

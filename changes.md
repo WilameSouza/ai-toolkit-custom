@@ -9,6 +9,7 @@
 - **Optional Empty Numeric Inputs (`allowEmpty` in `NumberInput`, `formInputs.tsx`)**: Allows clearing optional numeric WebUI inputs back to `undefined`/inherit state instead of snapping to `0` (planned and executed by Aisha 💜)
 - **Global & Per-dataset Shuffle Control (`train.shuffle_datasets`, `datasets[].shuffle`, `DatasetAwareSampler`)**: Allows disabling dataset shuffling globally or per dataset in YAML and WebUI, sorting folder files in natural filename order, preserving bucket order, and iterating batches sequentially across epochs (planned by Wilame & Aisha 💜, executed by Aisha 💜)
 - **Egalitarian Epoch (`train.egalitarian_epoch`, `EgalitarianSampler`)**: Interleaves non-regularization training datasets in fixed YAML/UI round-robin order (`DS1 → DS2 → ... → DSn`), wrapping shorter datasets in fixed sequential order until the largest training dataset finishes a full pass without duplicating files on disk (planned by Wilame, executed by Aisha 💜)
+- **Egalitarian Epoch for Regularization (`train.egalitarian_epoch_reg`, `EgalitarianSampler`)**: Applies the exact same fixed round-robin sequential balancing exclusively across regularization datasets (`is_reg: true`, `REG1 → REG2 → ... → REGn`) independently of training datasets (planned by Wilame, executed by Aisha 💜)
 
 # Functions changed
 
@@ -19,10 +20,10 @@
   - Fixed `wavelet_loss` + dataset mask (`mask_multiplier`) shape mismatch in `calculate_loss` by aligning channels and resizing spatial dimensions via `avg_pool2d` / `interpolate(..., mode='area')` while normalizing the mask mean back to `1.0` (reported by Wilame, planned and executed by Aisha 💜)
   - Updated `hook_train_loop` and `train_single_accumulation` to average per-dataset `lr` across gradient accumulation micro-batches, capture per-sample losses, and trigger `_analyze_high_loss_batch` on unscaled micro-batch losses (planned by Wilame & Aisha 💜, executed by Aisha 💜)
 - **`get_targeted_guidance_loss` (`toolkit/guidance.py`)**: Updated flow-matching scheduler setup to respect per-dataset `timestep_type` overrides when `pool_datasets` is disabled (planned and executed by Aisha 💜)
-- **`TrainConfig` & `validate_configs` (`toolkit/config_modules.py`)**: Added `egalitarian_epoch: bool` parsing (strict boolean/string validation) and mutual-exclusion check rejecting `egalitarian_epoch: true` combined with `pool_datasets: true` (planned by Wilame, executed by Aisha 💜)
-- **`BaseSDTrainProcess.hook_before_model_load` (`jobs/process/BaseSDTrainProcess.py`)**: Passed `egalitarian_epoch=self.train_config.egalitarian_epoch` exclusively to the training `data_loader`, keeping `data_loader_reg` unaffected (`egalitarian_epoch=False`) (planned by Wilame, executed by Aisha 💜)
-- **DataLoader & Bucketing (`toolkit/data_loader.py`, `toolkit/dataloader_mixins.py`, `toolkit/config_modules.py`, `jobs/process/BaseSDTrainProcess.py`, plus companion modules `toolkit/lazy_file_list.py`, `toolkit/size_database.py`, `toolkit/data_transfer_object/data_loader.py`, `toolkit/advanced_prompt_embeds.py`)**: Added `train.shuffle_datasets` (with `train.shuffle` YAML alias) and `datasets[].shuffle`, natural path sorting (`_natural_sort_key`), conditional `shuffle_buckets()` skip, `DatasetAwareSampler` for mixed per-dataset shuffle setups, `EgalitarianSampler` for round-robin sequential training dataset balancing, `pool_datasets` fallback warnings, and bundled upstream dataloader dependency modules so older container/volume bases work without `ModuleNotFoundError` (planned by Wilame & Aisha 💜, executed by Aisha 💜)
-- **WebUI `Egalitarian Epoch` Controls (`ui/src/types.ts`, `ui/src/docs.tsx`, `ui/src/app/jobs/new/SimpleJob.tsx`)**: Added `egalitarian_epoch` to `TrainConfig`, contextual docs for `train.egalitarian_epoch` and `train.pool_datasets`, mutual-exclusion checkbox disabling between **Pool Datasets** and **Egalitarian Epoch**, and an inline info banner (planned by Wilame, executed by Aisha 💜)
+- **`TrainConfig` & `validate_configs` (`toolkit/config_modules.py`)**: Added `egalitarian_epoch: bool` and `egalitarian_epoch_reg: bool` parsing (strict boolean/string validation) and mutual-exclusion checks rejecting either option combined with `pool_datasets: true` (planned by Wilame, executed by Aisha 💜)
+- **`BaseSDTrainProcess.hook_before_model_load` (`jobs/process/BaseSDTrainProcess.py`)**: Passed `egalitarian_epoch=self.train_config.egalitarian_epoch` to `data_loader` and `egalitarian_epoch=self.train_config.egalitarian_epoch_reg` to `data_loader_reg` (planned by Wilame, executed by Aisha 💜)
+- **DataLoader & Bucketing (`toolkit/data_loader.py`, `toolkit/dataloader_mixins.py`, `toolkit/config_modules.py`, `jobs/process/BaseSDTrainProcess.py`, plus companion modules `toolkit/lazy_file_list.py`, `toolkit/size_database.py`, `toolkit/data_transfer_object/data_loader.py`, `toolkit/advanced_prompt_embeds.py`)**: Added `train.shuffle_datasets` (with `train.shuffle` YAML alias) and `datasets[].shuffle`, natural path sorting (`_natural_sort_key`), conditional `shuffle_buckets()` skip, `DatasetAwareSampler` for mixed per-dataset shuffle setups, `EgalitarianSampler` for round-robin sequential training and regularization dataset balancing, `pool_datasets` fallback warnings, and bundled upstream dataloader dependency modules so older container/volume bases work without `ModuleNotFoundError` (planned by Wilame & Aisha 💜, executed by Aisha 💜)
+- **WebUI `Egalitarian Epoch` Controls (`ui/src/types.ts`, `ui/src/docs.tsx`, `ui/src/app/jobs/new/SimpleJob.tsx`)**: Added `egalitarian_epoch` and `egalitarian_epoch_reg` to `TrainConfig`, contextual docs for `train.egalitarian_epoch`, `train.egalitarian_epoch_reg`, and `train.pool_datasets`, mutual-exclusion checkbox disabling against **Pool Datasets**, and inline info banners (planned by Wilame, executed by Aisha 💜)
 
 # Detailed use and explaining
 
@@ -62,14 +63,17 @@
   - When all datasets are unshuffled, `DataLoader` runs with `shuffle=False` (pure sequential bucket and batch progression across epochs). When a run mixes shuffled and unshuffled datasets, `DatasetAwareSampler` keeps unshuffled datasets strictly sequential while permuting shuffled datasets each epoch.
   - When `train.pool_datasets: true` is active, per-dataset `shuffle` overrides are disabled with a warning and fall back to `train.shuffle_datasets`.
 
-## Egalitarian Epoch (`train.egalitarian_epoch`)
-- **How to use (YAML / WebUI)**: Set `egalitarian_epoch: true` under `train:` in YAML or check **Egalitarian Epoch** under **Advanced** in the WebUI.
+## Egalitarian Epoch (`train.egalitarian_epoch` & `train.egalitarian_epoch_reg`)
+- **How to use (YAML / WebUI)**:
+  - Set `egalitarian_epoch: true` under `train:` (or check **Egalitarian Epoch** in the WebUI) to balance non-regularization training datasets.
+  - Set `egalitarian_epoch_reg: true` under `train:` (or check **Egalitarian Epoch (Reg)** in the WebUI) to balance regularization (`is_reg: true`) datasets.
+  - Both flags work independently and can be enabled separately or together.
 - **How it works**:
-  - Applies exclusively to non-regularization training datasets (`datasets_reg` keeps its normal alternating steps and shuffle settings).
-  - Forces sequential natural filename ordering and unshuffled bucket order across training datasets so every dataset iterates in fixed order (`0, 1, ..., L - 1, 0, ...`).
-  - Uses `EgalitarianSampler` to yield batches in fixed config round-robin order (`DS1 → DS2 → ... → DSn`), wrapping shorter datasets sequentially in a loop until the largest training dataset completes a full pass (`max_len * num_non_empty_datasets` batches per epoch), without duplicating any files on disk.
-  - Works seamlessly with `gradient_accumulation` (e.g., 4 training datasets with `gradient_accumulation: 4` guarantees 1 batch from each dataset per optimizer step; `gradient_accumulation: 2` feeds `DS1, DS2` in one step and `DS3, DS4` in the next).
-- **Mutual exclusion**: Incompatible with `train.pool_datasets: true` (enforced both in the WebUI and by `validate_configs` / `get_dataloader_from_datasets`).
+  - `train.egalitarian_epoch` applies exclusively to non-regularization training datasets, while `train.egalitarian_epoch_reg` applies exclusively to regularization datasets (`data_loader_reg`).
+  - Forces sequential natural filename ordering and unshuffled bucket order across the targeted dataset group so every dataset iterates in fixed order (`0, 1, ..., L - 1, 0, ...`).
+  - Uses `EgalitarianSampler` to yield batches in fixed config round-robin order (`DS1 → DS2 → ... → DSn`), wrapping shorter datasets sequentially in a loop until the largest dataset in that group completes a full pass (`max_len * num_non_empty_datasets` batches per epoch), without duplicating any files on disk.
+  - Works seamlessly with `gradient_accumulation` (e.g., 4 training datasets with `gradient_accumulation: 4` guarantees 1 batch from each dataset per optimizer step; similarly, on regularization steps, `gradient_accumulation` pulls consecutive reg batches in fixed round-robin reg dataset order).
+- **Mutual exclusion**: Both `train.egalitarian_epoch` and `train.egalitarian_epoch_reg` are incompatible with `train.pool_datasets: true` (enforced both in the WebUI and by `validate_configs` / `get_dataloader_from_datasets`).
 
 ## WebUI & Build Note
 - Rebuilding the Next.js frontend (`npm run build` inside `ui/`) is required to see WebUI changes; running trainings directly from YAML configs immediately uses all Python backend changes.

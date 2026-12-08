@@ -112,6 +112,7 @@ export default function SimpleJob({
 
   const isPoolDatasetsEnabled = Boolean(jobConfig.config.process[0].train.pool_datasets);
   const isEgalitarianEpochEnabled = Boolean(jobConfig.config.process[0].train.egalitarian_epoch);
+  const isEgalitarianEpochRegEnabled = Boolean(jobConfig.config.process[0].train.egalitarian_epoch_reg);
   const hasAnyDatasetOverrides = jobConfig.config.process[0].datasets.some(
     d =>
       Boolean(
@@ -1203,7 +1204,7 @@ export default function SimpleJob({
                     docKey={'train.pool_datasets'}
                     className="pt-1"
                     checked={jobConfig.config.process[0].train.pool_datasets || false}
-                    disabled={isEgalitarianEpochEnabled}
+                    disabled={isEgalitarianEpochEnabled || isEgalitarianEpochRegEnabled}
                     onChange={value => {
                       setJobConfig(value ? true : undefined, 'config.process[0].train.pool_datasets');
                     }}
@@ -1245,7 +1246,28 @@ export default function SimpleJob({
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                       <span>
                         Pool Datasets is disabled. Training datasets run in fixed sequential round-robin order
-                        (regularization datasets retain their own shuffle settings).
+                        (regularization datasets retain their own settings).
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <Checkbox
+                    label="Egalitarian Epoch (Reg)"
+                    docKey={'train.egalitarian_epoch_reg'}
+                    className="pt-1"
+                    checked={isEgalitarianEpochRegEnabled}
+                    disabled={isPoolDatasetsEnabled}
+                    onChange={value => {
+                      setJobConfig(value ? true : undefined, 'config.process[0].train.egalitarian_epoch_reg');
+                    }}
+                  />
+                  {isEgalitarianEpochRegEnabled && (
+                    <div className="mt-2 flex items-start gap-2 rounded border border-amber-700/70 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-300">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                      <span>
+                        Pool Datasets is disabled. Regularization datasets run in fixed sequential round-robin order
+                        (training datasets retain their own settings).
                       </span>
                     </div>
                   )}
